@@ -459,7 +459,7 @@ export function createSampleWorkshopData(): SampleDataset {
 
   const smsQueue: SmsQueueJob[] = [
     {
-      id: `sms_${trackDrifting.id}`,
+      id: `sms_${workspaceId}_${trackDrifting.id}`,
       workspaceId,
       trackId: trackDrifting.id,
       trackTitle: trackDrifting.title,
@@ -478,7 +478,7 @@ export function createSampleWorkshopData(): SampleDataset {
       }),
     },
     {
-      id: `sms_${trackSignOff.id}`,
+      id: `sms_${workspaceId}_${trackSignOff.id}`,
       workspaceId,
       trackId: trackSignOff.id,
       trackTitle: trackSignOff.title,

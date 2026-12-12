@@ -79,6 +79,7 @@ function stripId<T extends { id: string }>(obj: T): Omit<T, "id"> {
 }
 
 export async function ensureBackendReady(): Promise<BackendMode> {
+  if (currentBackendMode === "local") return "local";
   if (authInitPromise) return authInitPromise;
 
   authInitPromise = (async () => {
@@ -674,7 +675,7 @@ export async function claimTrackAtomic(params: {
       });
 
       const smsJob: SmsQueueJob = {
-        id: `sms_${params.trackId}`,
+        id: `sms_${params.workspaceId}_${params.trackId}`,
         workspaceId: params.workspaceId,
         trackId: params.trackId,
         trackTitle: claimedTrackTitle,
@@ -747,7 +748,7 @@ export async function claimTrackAtomic(params: {
     checkIns: [...t.checkIns, initialCheckIn],
   };
 
-  const smsId = `sms_${params.trackId}`;
+  const smsId = `sms_${params.workspaceId}_${params.trackId}`;
   store.smsQueue[smsId] = {
     id: smsId,
     workspaceId: params.workspaceId,
@@ -826,7 +827,7 @@ export async function logTrackProgressCheckIn(params: {
   });
 
   await upsertSmsJob(workspaceId, {
-    id: `sms_${track.id}`,
+    id: `sms_${workspaceId}_${track.id}`,
     workspaceId,
     trackId: track.id,
     trackTitle: track.title,
@@ -868,7 +869,7 @@ export async function requestTrackSignOff(params: {
   });
 
   await upsertSmsJob(workspaceId, {
-    id: `sms_${track.id}`,
+    id: `sms_${workspaceId}_${track.id}`,
     workspaceId,
     trackId: track.id,
     trackTitle: track.title,
@@ -935,7 +936,7 @@ export async function reviewTrackSignOff(params: {
         }
         await batch.commit();
         try {
-          await deleteDoc(doc(db, "sms_queue", `sms_${track.id}`));
+          await deleteDoc(doc(db, "sms_queue", `sms_${workspaceId}_${track.id}`));
         } catch {
           // ignore if job did not exist
         }
@@ -964,7 +965,7 @@ export async function reviewTrackSignOff(params: {
     if (track.ownerId && store.participants[workspaceId]?.[track.ownerId]) {
       store.participants[workspaceId][track.ownerId].activeTrackId = null;
     }
-    delete store.smsQueue[`sms_${track.id}`];
+    delete store.smsQueue[`sms_${workspaceId}_${track.id}`];
     writeLocalStore(store, workspaceId);
     return;
   }
@@ -1132,7 +1133,7 @@ export async function advanceCalendarDays(params: {
 
       const existingJob = smsQueue.find((j) => j.trackId === track.id);
       await upsertSmsJob(workspace.id, {
-        id: existingJob?.id ?? `sms_${track.id}`,
+        id: existingJob?.id ?? `sms_${workspace.id}_${track.id}`,
         workspaceId: workspace.id,
         trackId: track.id,
         trackTitle: track.title,

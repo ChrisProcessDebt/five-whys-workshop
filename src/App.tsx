@@ -357,8 +357,30 @@ export function App() {
             loadingSample={loadingSample}
           />
         ) : !workspace || !currentParticipant ? (
-          <div className="py-20 text-center text-sm text-slate-500">
-            Syncing workspace from Cloud Firestore...
+          <div className="mx-auto max-w-md py-20 text-center">
+            <p className="text-sm font-medium text-slate-600">
+              Syncing workspace from Cloud Firestore...
+            </p>
+            <p className="mt-2 text-xs text-slate-400">
+              If this link is from an expired or local-only session, load a fresh
+              live demo or return to the lobby.
+            </p>
+            <div className="mt-4 flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleLoadSample()}
+                className="rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600"
+              >
+                Load Fresh Demo
+              </button>
+              <button
+                type="button"
+                onClick={handleLeaveWorkspace}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Back to Lobby
+              </button>
+            </div>
           </div>
         ) : workspace.stage === 1 ? (
           <Stage1Intake
