@@ -1,0 +1,357 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (V5 4-Collection Collaborative Architecture)
+// ===============================================================
+//
+// Collection: workspaces
+// Document ID: {workspaceId}
+// Fields:
+//   - roomCode: string (required, immutable, 6 uppercase alphanumeric chars)
+//   - createdAt: string (required, immutable, ISO date string, max 40 chars)
+//   - simulatedToday: string (required, ISO date string YYYY-MM-DD, max 20 chars)
+//   - stage: number (required, 1..5)
+//   - anonymousMode: bool (required)
+//   - rawProblems: list<map> (required, max 100 items)
+//   - clusteredProblems: list<map> (required, max 30 items)
+//   - coreProblem: map (required, keys: title, summary, status, startDate, targetDate)
+//   - whyChain: list<map> (required, max 25 items)
+//   - primaryThemeVotes: map (required, max 100 entries)
+//   - currentWhyQuestion: string (optional, max 500 chars)
+//   - currentWhyResponses: list<map> (optional, max 100 items)
+//   - candidateWhyQuestions: list<map> (optional, max 10 items)
+//   - rawSolutions: list<map> (optional, max 100 items)
+//   - stage3SubStep: string (optional, 'brainstorm' | 'ranking')
+//   - timerEndsAt: string | null (optional, max 40 chars)
+//
+// Subcollection: workspaces/{workspaceId}/participants
+// Document ID: {participantId}
+// Fields:
+//   - displayName: string (required, 1..80 chars)
+//   - phoneNumber: string (required, 0..30 chars)
+//   - pin: string (required, 4 digits)
+//   - role: string (required, 'facilitator' | 'member')
+//   - activeTrackId: string | null (required, null or 1..128 chars)
+//
+// Subcollection: workspaces/{workspaceId}/tracks
+// Document ID: {trackId}
+// Fields:
+//   - theme: string (required, 'Simplify' | 'Scale' | 'Boundary' | 'Pivot')
+//   - title: string (required, 1..160 chars)
+//   - expectedImpact: string (required, 0..500 chars)
+//   - rankings: map (required, max 100 entries)
+//   - bordaScore: number (required, >= 0)
+//   - firstPlaceVotes: number (required, >= 0)
+//   - status: string (required, 'Queued' | 'Active' | 'Awaiting Sign-Off' | 'Adopted' | 'Ruled Out')
+//   - ownerId: string | null (required)
+//   - ownerName: string | null (required)
+//   - startDate: string (required, max 20 chars)
+//   - targetDate: string (required, max 20 chars)
+//   - measurableOutcome: string (required, max 500 chars)
+//   - checkInCadence: string (required, 'Daily' | 'Every 3 Days' | 'Weekly')
+//   - nextCheckInDate: string (required, max 20 chars)
+//   - driftScore: number (required, 0..100)
+//   - laneDirection: number (required, 1 or -1)
+//   - signOffRequest: map | null (required)
+//   - lessonLearnedNote: string | null (required, max 1000 chars if string)
+//   - checkIns: list<map> (required, max 100 items)
+//
+// Collection: sms_queue
+// Document ID: {jobId}
+// Fields:
+//   - workspaceId: string (required, immutable, 1..128 chars)
+//   - trackId: string (required, immutable, 1..128 chars)
+//   - trackTitle: string (required, 1..160 chars)
+//   - theme: string (required, 'Simplify' | 'Scale' | 'Boundary' | 'Pivot')
+//   - ownerId: string (required, 1..128 chars)
+//   - ownerName: string (required, 1..80 chars)
+//   - phoneNumber: string (required, 0..30 chars)
+//   - cadence: string (required, 'Daily' | 'Every 3 Days' | 'Weekly')
+//   - nextCheckInDate: string (required, max 20 chars)
+//   - status: string (required, 'scheduled' | 'sent' | 'replied' | 'missed')
+//   - lastMessage: string (required, max 1000 chars)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    function isNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used on BOTH create and update)
+    // ===============================================================
+
+    function isValidCoreProblem(cp) {
+      return cp is map &&
+        cp.keys().hasOnly(['title', 'summary', 'status', 'startDate', 'targetDate']) &&
+        cp.keys().hasAll(['title', 'summary', 'status', 'startDate', 'targetDate']) &&
+        validStringLength(cp.title, 0, 200) &&
+        validStringLength(cp.summary, 0, 1000) &&
+        cp.status in ['Open', 'Monitoring', 'Resolved'] &&
+        validStringLength(cp.startDate, 0, 25) &&
+        validStringLength(cp.targetDate, 0, 25);
+    }
+
+    function isValidWorkspace(data) {
+      return hasOnlyAllowedFields([
+          'roomCode',
+          'createdAt',
+          'simulatedToday',
+          'stage',
+          'anonymousMode',
+          'rawProblems',
+          'clusteredProblems',
+          'coreProblem',
+          'whyChain',
+          'primaryThemeVotes',
+          'currentWhyQuestion',
+          'currentWhyResponses',
+          'candidateWhyQuestions',
+          'rawSolutions',
+          'stage3SubStep',
+          'timerEndsAt'
+        ]) &&
+        hasRequiredFields([
+          'roomCode',
+          'createdAt',
+          'simulatedToday',
+          'stage',
+          'anonymousMode',
+          'rawProblems',
+          'clusteredProblems',
+          'coreProblem',
+          'whyChain',
+          'primaryThemeVotes'
+        ]) &&
+        validStringLength(data.roomCode, 6, 6) &&
+        data.roomCode.matches("^[A-Z0-9]{6}$") &&
+        validStringLength(data.createdAt, 10, 40) &&
+        validStringLength(data.simulatedToday, 10, 25) &&
+        data.stage is number && data.stage >= 1 && data.stage <= 5 &&
+        data.anonymousMode is bool &&
+        isValidList(data.rawProblems, 100) &&
+        isValidList(data.clusteredProblems, 30) &&
+        isValidCoreProblem(data.coreProblem) &&
+        isValidList(data.whyChain, 25) &&
+        data.primaryThemeVotes is map && data.primaryThemeVotes.size() <= 100 &&
+        (!('currentWhyQuestion' in data) || validStringLength(data.currentWhyQuestion, 0, 500)) &&
+        (!('currentWhyResponses' in data) || isValidList(data.currentWhyResponses, 100)) &&
+        (!('candidateWhyQuestions' in data) || isValidList(data.candidateWhyQuestions, 10)) &&
+        (!('rawSolutions' in data) || isValidList(data.rawSolutions, 100)) &&
+        (!('stage3SubStep' in data) || data.stage3SubStep in ['brainstorm', 'ranking']) &&
+        (!('timerEndsAt' in data) || isNullableString(data.timerEndsAt, 40));
+    }
+
+    function isValidParticipant(data) {
+      return hasOnlyAllowedFields([
+          'displayName',
+          'phoneNumber',
+          'pin',
+          'role',
+          'activeTrackId'
+        ]) &&
+        hasRequiredFields([
+          'displayName',
+          'phoneNumber',
+          'pin',
+          'role',
+          'activeTrackId'
+        ]) &&
+        validStringLength(data.displayName, 1, 80) &&
+        validStringLength(data.phoneNumber, 0, 30) &&
+        data.pin is string && data.pin.matches("^\\d{4}$") &&
+        data.role in ['facilitator', 'member'] &&
+        isNullableString(data.activeTrackId, 128);
+    }
+
+    function isValidTrack(data) {
+      return hasOnlyAllowedFields([
+          'theme',
+          'title',
+          'expectedImpact',
+          'rankings',
+          'bordaScore',
+          'firstPlaceVotes',
+          'status',
+          'ownerId',
+          'ownerName',
+          'startDate',
+          'targetDate',
+          'measurableOutcome',
+          'checkInCadence',
+          'nextCheckInDate',
+          'driftScore',
+          'laneDirection',
+          'signOffRequest',
+          'lessonLearnedNote',
+          'checkIns'
+        ]) &&
+        hasRequiredFields([
+          'theme',
+          'title',
+          'expectedImpact',
+          'rankings',
+          'bordaScore',
+          'firstPlaceVotes',
+          'status',
+          'ownerId',
+          'ownerName',
+          'startDate',
+          'targetDate',
+          'measurableOutcome',
+          'checkInCadence',
+          'nextCheckInDate',
+          'driftScore',
+          'laneDirection',
+          'signOffRequest',
+          'lessonLearnedNote',
+          'checkIns'
+        ]) &&
+        data.theme in ['Simplify', 'Scale', 'Boundary', 'Pivot'] &&
+        validStringLength(data.title, 1, 160) &&
+        validStringLength(data.expectedImpact, 0, 500) &&
+        data.rankings is map && data.rankings.size() <= 100 &&
+        data.bordaScore is number && data.bordaScore >= 0 &&
+        data.firstPlaceVotes is number && data.firstPlaceVotes >= 0 &&
+        data.status in ['Queued', 'Active', 'Awaiting Sign-Off', 'Adopted', 'Ruled Out'] &&
+        isNullableString(data.ownerId, 128) &&
+        isNullableString(data.ownerName, 80) &&
+        validStringLength(data.startDate, 0, 25) &&
+        validStringLength(data.targetDate, 0, 25) &&
+        validStringLength(data.measurableOutcome, 0, 500) &&
+        data.checkInCadence in ['Daily', 'Every 3 Days', 'Weekly'] &&
+        validStringLength(data.nextCheckInDate, 0, 25) &&
+        data.driftScore is number && data.driftScore >= 0 && data.driftScore <= 100 &&
+        data.laneDirection in [1, -1] &&
+        (data.signOffRequest == null || data.signOffRequest is map) &&
+        isNullableString(data.lessonLearnedNote, 1000) &&
+        isValidList(data.checkIns, 100);
+    }
+
+    function isValidSmsJob(data) {
+      return hasOnlyAllowedFields([
+          'workspaceId',
+          'trackId',
+          'trackTitle',
+          'theme',
+          'ownerId',
+          'ownerName',
+          'phoneNumber',
+          'cadence',
+          'nextCheckInDate',
+          'status',
+          'lastMessage'
+        ]) &&
+        hasRequiredFields([
+          'workspaceId',
+          'trackId',
+          'trackTitle',
+          'theme',
+          'ownerId',
+          'ownerName',
+          'phoneNumber',
+          'cadence',
+          'nextCheckInDate',
+          'status',
+          'lastMessage'
+        ]) &&
+        validStringLength(data.workspaceId, 1, 128) &&
+        validStringLength(data.trackId, 1, 128) &&
+        validStringLength(data.trackTitle, 1, 160) &&
+        data.theme in ['Simplify', 'Scale', 'Boundary', 'Pivot'] &&
+        validStringLength(data.ownerId, 1, 128) &&
+        validStringLength(data.ownerName, 1, 80) &&
+        validStringLength(data.phoneNumber, 0, 30) &&
+        data.cadence in ['Daily', 'Every 3 Days', 'Weekly'] &&
+        validStringLength(data.nextCheckInDate, 0, 25) &&
+        data.status in ['scheduled', 'sent', 'replied', 'missed'] &&
+        validStringLength(data.lastMessage, 0, 1000);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /workspaces/{workspaceId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidWorkspace(request.resource.data);
+      allow update: if isAuthenticated() &&
+        isValidWorkspace(request.resource.data) &&
+        areImmutableFieldsUnchanged(['roomCode', 'createdAt']);
+      allow delete: if isAuthenticated();
+
+      match /participants/{participantId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() && isValidParticipant(request.resource.data);
+        allow update: if isAuthenticated() && isValidParticipant(request.resource.data);
+        allow delete: if isAuthenticated();
+      }
+
+      match /tracks/{trackId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() && isValidTrack(request.resource.data);
+        allow update: if isAuthenticated() && isValidTrack(request.resource.data);
+        allow delete: if isAuthenticated();
+      }
+    }
+
+    match /sms_queue/{jobId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidSmsJob(request.resource.data);
+      allow update: if isAuthenticated() &&
+        isValidSmsJob(request.resource.data) &&
+        areImmutableFieldsUnchanged(['workspaceId', 'trackId']);
+      allow delete: if isAuthenticated();
+    }
+
+    // Default deny for any unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

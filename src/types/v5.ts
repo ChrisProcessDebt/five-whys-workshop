@@ -1,0 +1,146 @@
+export type StageNumber = 1 | 2 | 3 | 4 | 5;
+export type PrimaryTheme = "Simplify" | "Scale" | "Boundary";
+export type TrackTheme = PrimaryTheme | "Pivot";
+export type CoreProblemStatus = "Open" | "Monitoring" | "Resolved";
+export type ParticipantRole = "facilitator" | "member";
+export type TrackStatus =
+  | "Queued"
+  | "Active"
+  | "Awaiting Sign-Off"
+  | "Adopted"
+  | "Ruled Out";
+export type CheckInCadence = "Daily" | "Every 3 Days" | "Weekly";
+export type CheckInType =
+  | "check-in"
+  | "missed"
+  | "sign-off-request"
+  | "review-feedback"
+  | "adopted"
+  | "ruled-out";
+export type SmsJobStatus = "scheduled" | "sent" | "replied" | "missed";
+
+export interface RawSubmission {
+  authorId: string;
+  text: string;
+}
+
+export interface ClusteredProblem {
+  id: string;
+  title: string;
+  summary: string;
+  sourceCount: number;
+  votes: string[];
+}
+
+export interface CoreProblem {
+  title: string;
+  summary: string;
+  status: CoreProblemStatus;
+  startDate: string;
+  targetDate: string;
+}
+
+export interface WhyChainEntry {
+  depth: number;
+  question: string;
+  responses: RawSubmission[];
+  themeSummary: string;
+}
+
+export interface CandidateWhyQuestion {
+  id: string;
+  question: string;
+  votes: string[];
+}
+
+export interface WorkspaceDoc {
+  id: string;
+  roomCode: string;
+  createdAt: string;
+  simulatedToday: string;
+  stage: StageNumber;
+  anonymousMode: boolean;
+  rawProblems: RawSubmission[];
+  clusteredProblems: ClusteredProblem[];
+  coreProblem: CoreProblem;
+  whyChain: WhyChainEntry[];
+  primaryThemeVotes: Record<string, PrimaryTheme>;
+  // Live workshop stage state
+  currentWhyQuestion?: string;
+  currentWhyResponses?: RawSubmission[];
+  candidateWhyQuestions?: CandidateWhyQuestion[];
+  rawSolutions?: RawSubmission[];
+  stage3SubStep?: "brainstorm" | "ranking";
+  timerEndsAt?: string | null;
+}
+
+export interface ParticipantDoc {
+  id: string;
+  displayName: string;
+  phoneNumber: string;
+  pin: string;
+  role: ParticipantRole;
+  activeTrackId: string | null;
+}
+
+export interface SignOffRequest {
+  requestedAt: string;
+  note: string;
+  reviewedBy?: string;
+  reviewNote?: string;
+}
+
+export interface CheckInEvent {
+  id: string;
+  date: string;
+  type: CheckInType;
+  sentimentScore: number;
+  driftScoreAfter: number;
+  note: string;
+}
+
+export interface TrackDoc {
+  id: string;
+  theme: TrackTheme;
+  title: string;
+  expectedImpact: string;
+  rankings: Record<string, number>;
+  bordaScore: number;
+  firstPlaceVotes: number;
+  status: TrackStatus;
+  ownerId: string | null;
+  ownerName: string | null;
+  startDate: string;
+  targetDate: string;
+  measurableOutcome: string;
+  checkInCadence: CheckInCadence;
+  nextCheckInDate: string;
+  driftScore: number;
+  laneDirection: 1 | -1;
+  signOffRequest: SignOffRequest | null;
+  lessonLearnedNote: string | null;
+  checkIns: CheckInEvent[];
+}
+
+export interface SmsQueueJob {
+  id: string;
+  workspaceId: string;
+  trackId: string;
+  trackTitle: string;
+  theme: TrackTheme;
+  ownerId: string;
+  ownerName: string;
+  phoneNumber: string;
+  cadence: CheckInCadence;
+  nextCheckInDate: string;
+  status: SmsJobStatus;
+  lastMessage: string;
+}
+
+export interface WorkspaceSnapshot {
+  workspace: WorkspaceDoc | null;
+  participants: ParticipantDoc[];
+  tracks: TrackDoc[];
+  smsQueue: SmsQueueJob[];
+  backendMode: "firestore" | "local";
+}
