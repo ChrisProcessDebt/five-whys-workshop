@@ -5,7 +5,10 @@ import {
   Building2,
   Calendar,
   CalendarPlus,
+  ChevronDown,
+  ChevronRight,
   Edit3,
+  FolderOpen,
   GitBranch,
   Play,
   Plus,
@@ -74,6 +77,9 @@ export function CompanyHub({
   const [inviteName, setInviteName] = useState("");
   const [inviteOpen, setInviteOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [collapsedTrees, setCollapsedTrees] = useState<Record<string, boolean>>(
+    {}
+  );
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -271,26 +277,23 @@ export function CompanyHub({
   const visibleProcesses = processes.filter((p) => p.status !== "Archived");
   const archivedProcesses = processes.filter((p) => p.status === "Archived");
 
-  // Compute upcoming scheduled dates automatically for all active recurring processes
-  // so users can click any future date under Live Process Runs to start it early!
-  const upcomingScheduledRuns = useMemo(() => {
-    const items: Array<{
-      process: ProcessDoc;
-      launchDate: string;
-    }> = [];
+  // Build file-tree groups: each active Process -> its Live Runs + ONLY the single next open scheduled date
+  const processRunTrees = useMemo(() => {
+    return visibleProcesses.map((proc) => {
+      const procRuns = runs
+        .filter((r) => r.processId === proc.id)
+        .sort((a, b) => a.launchDate.localeCompare(b.launchDate));
 
-    for (const proc of visibleProcesses) {
       let effectiveSchedule: ProcessSchedule | undefined = proc.schedule;
       if (!effectiveSchedule) {
         const lower = proc.cadence.toLowerCase();
         if (lower.includes("week")) {
-          // Match weekday of latest run for this process, or default to Tuesday (2)
-          const procRuns = runs
-            .filter((r) => r.processId === proc.id)
-            .sort((a, b) => b.launchDate.localeCompare(a.launchDate));
+          const latest = [...procRuns].sort((a, b) =>
+            b.launchDate.localeCompare(a.launchDate)
+          )[0];
           let dow = 2;
-          if (procRuns[0]?.launchDate) {
-            const [y, m, d] = procRuns[0].launchDate.split("-").map(Number);
+          if (latest?.launchDate) {
+            const [y, m, d] = latest.launchDate.split("-").map(Number);
             dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
           }
           effectiveSchedule = {
@@ -309,23 +312,23 @@ export function CompanyHub({
         }
       }
 
-      if (!effectiveSchedule || effectiveSchedule.frequency === "on-demand") {
-        continue;
+      let nextOpenDate: string | null = null;
+      if (effectiveSchedule && effectiveSchedule.frequency !== "on-demand") {
+        const existingDates = new Set(procRuns.map((r) => r.launchDate));
+        const candidates = getNextScheduledDates(
+          effectiveSchedule,
+          todayISO(),
+          12
+        );
+        nextOpenDate = candidates.find((dt) => !existingDates.has(dt)) ?? null;
       }
 
-      const existingDates = new Set(
-        runs.filter((r) => r.processId === proc.id).map((r) => r.launchDate)
-      );
-      const nextDates = getNextScheduledDates(effectiveSchedule, todayISO(), 6)
-        .filter((dt) => !existingDates.has(dt))
-        .slice(0, 4);
-
-      for (const dt of nextDates) {
-        items.push({ process: proc, launchDate: dt });
-      }
-    }
-
-    return items.sort((a, b) => a.launchDate.localeCompare(b.launchDate));
+      return {
+        process: proc,
+        runs: procRuns,
+        nextOpenDate,
+      };
+    });
   }, [visibleProcesses, runs]);
 
   async function handleStartUpcomingEarly(proc: ProcessDoc, launchDate: string) {
@@ -710,95 +713,141 @@ export function CompanyHub({
           )}
         </section>
 
-        {/* Right: Active & Upcoming Scheduled Process Runs */}
+        {/* Right: File-Tree Live Process Runs (Active + Single Next Open Item) */}
         <section className="space-y-4 lg:col-span-5">
           <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-600">
             <Calendar className="h-4 w-4 text-indigo-600" />
             Live Process Runs ({runs.length})
           </h2>
 
-          {runs.length === 0 && upcomingScheduledRuns.length === 0 ? (
+          {processRunTrees.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
-              Click <strong>Start Live Run</strong> on any blueprint (e.g., an
-              upcoming Podcast Episode) to auto-schedule all stream due dates
-              and check off tasks.
+              Create an existing process blueprint to see its live and next
+              scheduled runs here.
             </div>
           ) : (
-            <div className="space-y-3">
-              {[...runs]
-                .sort((a, b) => a.launchDate.localeCompare(b.launchDate))
-                .map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setSelectedRunId(r.id)}
-                    className="block w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-sky-300"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-slate-900">
-                        {r.title}
-                      </span>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          r.status === "Completed"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : r.status === "Awaiting Approval"
-                              ? "bg-purple-100 text-purple-800"
-                              : "bg-sky-100 text-sky-800"
-                        }`}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="space-y-4">
+                {processRunTrees.map(({ process: proc, runs: procRuns, nextOpenDate }) => {
+                  const isCollapsed = Boolean(collapsedTrees[proc.id]);
+                  const hasChildren = procRuns.length > 0 || nextOpenDate !== null;
+                  return (
+                    <div key={proc.id}>
+                      {/* Parent Tree Node: Process */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedTrees((prev) => ({
+                            ...prev,
+                            [proc.id]: !prev[proc.id],
+                          }))
+                        }
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-slate-50"
                       >
-                        {r.status}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {r.processName} · Launch Day (T0):{" "}
-                      <strong>{formatShortDate(r.launchDate)}</strong>
-                    </p>
-                  </button>
-                ))}
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          {isCollapsed ? (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                          )}
+                          <FolderOpen className="h-4 w-4 shrink-0 text-sky-600" />
+                          <span className="truncate text-sm font-bold text-slate-900">
+                            {proc.name}
+                          </span>
+                        </span>
+                        <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                          {proc.cadence}
+                        </span>
+                      </button>
 
-              {upcomingScheduledRuns.length > 0 && (
-                <div className="pt-2">
-                  <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Upcoming Scheduled Dates (Click to Start Early)
-                  </h3>
-                  <div className="space-y-2.5">
-                    {upcomingScheduledRuns.map((item) => (
-                      <div
-                        key={`${item.process.id}_${item.launchDate}`}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-slate-300 bg-white/80 p-3.5 transition hover:border-indigo-300 hover:bg-white"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                              {formatShortDate(item.launchDate)}
-                            </span>
-                            <span className="truncate text-xs font-bold text-slate-800">
-                              {item.process.name}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-slate-500">
-                            Scheduled Launch Day (T0) · {item.process.cadence}
-                          </p>
+                      {/* Indented Tree Children */}
+                      {!isCollapsed && (
+                        <div className="ml-4 mt-1 border-l-2 border-slate-200 pl-3">
+                          {!hasChildren ? (
+                            <p className="py-1.5 text-xs text-slate-400">
+                              No active runs yet.
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {procRuns.map((r) => (
+                                <div
+                                  key={r.id}
+                                  className="relative flex items-center"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="mr-2 h-px w-3 shrink-0 bg-slate-300"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedRunId(r.id)}
+                                    className="flex flex-1 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-left transition hover:border-sky-300 hover:bg-sky-50/40"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-mono text-xs font-bold text-slate-900">
+                                          {formatShortDate(r.launchDate)}
+                                        </span>
+                                        <span className="truncate text-xs font-medium text-slate-600">
+                                          {r.title}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                        r.status === "Completed"
+                                          ? "bg-emerald-100 text-emerald-800"
+                                          : r.status === "Awaiting Approval"
+                                            ? "bg-purple-100 text-purple-800"
+                                            : "bg-sky-100 text-sky-800"
+                                      }`}
+                                    >
+                                      {r.status}
+                                    </span>
+                                  </button>
+                                </div>
+                              ))}
+
+                              {/* Single Next Open Scheduled Item */}
+                              {nextOpenDate && (
+                                <div className="relative flex items-center">
+                                  <span
+                                    aria-hidden="true"
+                                    className="mr-2 h-px w-3 shrink-0 bg-slate-300"
+                                  />
+                                  <div className="flex flex-1 items-center justify-between gap-2 rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 px-3 py-2">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <span className="font-mono text-xs font-bold text-indigo-700">
+                                        {formatShortDate(nextOpenDate)}
+                                      </span>
+                                      <span className="truncate text-xs text-slate-500">
+                                        Next Open Run
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleStartUpcomingEarly(
+                                          proc,
+                                          nextOpenDate
+                                        )
+                                      }
+                                      className="shrink-0 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                                    >
+                                      Start Early
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void handleStartUpcomingEarly(
-                              item.process,
-                              item.launchDate
-                            )
-                          }
-                          className="shrink-0 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-                        >
-                          Start Early
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </section>
