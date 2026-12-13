@@ -1,0 +1,578 @@
+import { useEffect, useState, type FormEvent } from "react";
+import type { User } from "firebase/auth";
+import {
+  Building2,
+  Calendar,
+  Edit3,
+  GitBranch,
+  Play,
+  Plus,
+  Sparkles,
+  UserPlus,
+  Users,
+  Wrench,
+} from "lucide-react";
+import {
+  inviteCollaborator,
+  launchProcessRun,
+  saveProcessDoc,
+  subscribeCompanyWorkspace,
+  updateProcessRun,
+} from "../services/companyService";
+import { createWorkspaceSession, updateWorkspaceDoc } from "../services/dataService";
+import type { CompanyDoc, ProcessDoc, ProcessRunDoc } from "../types/process";
+import { formatShortDate, todayISO } from "../utils/dates";
+import { createPodcastDeliveryTemplate } from "../utils/podcastTemplate";
+import { ProcessBuilderModal } from "./ProcessBuilderModal";
+import { ProcessRunView } from "./ProcessRunView";
+
+interface CompanyHubProps {
+  user: User;
+  companies: CompanyDoc[];
+  activeCompanyId: string;
+  onSelectCompany: (companyId: string) => void;
+  onOpenWorkshop: (workspaceId: string, participantId: string) => void;
+}
+
+export function CompanyHub({
+  user,
+  companies,
+  activeCompanyId,
+  onSelectCompany,
+  onOpenWorkshop,
+}: CompanyHubProps) {
+  const [company, setCompany] = useState<CompanyDoc | null>(
+    companies.find((c) => c.id === activeCompanyId) ?? null
+  );
+  const [processes, setProcesses] = useState<ProcessDoc[]>([]);
+  const [runs, setRuns] = useState<ProcessRunDoc[]>([]);
+
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [editingProcess, setEditingProcess] = useState<ProcessDoc | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+
+  const [launchingProcess, setLaunchingProcess] = useState<ProcessDoc | null>(
+    null
+  );
+  const [runTitle, setRunTitle] = useState("");
+  const [runLaunchDate, setRunLaunchDate] = useState(todayISO());
+
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [inviteOpen, setInviteOpen] = useState(false);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+
+  const userDisplayName =
+    user.displayName || user.email?.split("@")[0] || "Team Member";
+
+  useEffect(() => {
+    const unsub = subscribeCompanyWorkspace(activeCompanyId, (data) => {
+      if (data.company) setCompany(data.company);
+      setProcesses(data.processes);
+      setRuns(data.runs);
+    });
+    return unsub;
+  }, [activeCompanyId]);
+
+  async function handleSeedPodcastTemplate() {
+    setBusy(true);
+    setError(null);
+    try {
+      const template = createPodcastDeliveryTemplate(userDisplayName);
+      await saveProcessDoc(activeCompanyId, template);
+      setInfo(
+        'Added "Podcast Delivery Process" blueprint with 6 streams (Record, Audio/rss.com, Blog, Social/Postiz, Link Backfill, and T+7 Viral Embed).'
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not add template."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStartRun(e: FormEvent) {
+    e.preventDefault();
+    if (!launchingProcess) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await launchProcessRun({
+        companyId: activeCompanyId,
+        process: launchingProcess,
+        title: runTitle,
+        launchDate: runLaunchDate,
+      });
+      setLaunchingProcess(null);
+      setRunTitle("");
+      setSelectedRunId(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start run.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleInviteCollaborator(e: FormEvent) {
+    e.preventDefault();
+    if (!company) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await inviteCollaborator(company, inviteEmail, inviteName);
+      setInfo(
+        `Invited ${inviteEmail.trim().toLowerCase()} to ${company.name}. They can sign in with Google or Email/Password from any domain.`
+      );
+      setInviteEmail("");
+      setInviteName("");
+      setInviteOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Invite failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleFixWithWorkshop(proc: ProcessDoc) {
+    setBusy(true);
+    setError(null);
+    try {
+      const session = await createWorkspaceSession({
+        facilitatorName: userDisplayName,
+        phoneNumber: "",
+        pin: "1111",
+      });
+      await updateWorkspaceDoc(session.workspaceId, {
+        rawProblems: [
+          {
+            authorId: session.participantId,
+            text: `Process friction in "${proc.name}": ${proc.description || "Needs root-cause review."}`,
+          },
+        ],
+        coreProblem: {
+          title: `Improve ${proc.name}`,
+          summary: proc.description || `Process improvement for ${proc.name}`,
+          status: "Open",
+          startDate: todayISO(),
+          targetDate: todayISO(),
+        },
+      });
+      await saveProcessDoc(activeCompanyId, {
+        ...proc,
+        linkedWorkshopId: session.workspaceId,
+      });
+      onOpenWorkshop(session.workspaceId, session.participantId);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not launch workshop."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const activeRun = runs.find((r) => r.id === selectedRunId) ?? null;
+  const activeRunProcess = activeRun
+    ? processes.find((p) => p.id === activeRun.processId) ?? null
+    : null;
+
+  if (activeRun && activeRunProcess && company) {
+    return (
+      <ProcessRunView
+        companyName={company.name}
+        process={activeRunProcess}
+        run={activeRun}
+        currentUserLabel={userDisplayName}
+        onUpdateRun={(updated) => updateProcessRun(activeCompanyId, updated)}
+        onBack={() => setSelectedRunId(null)}
+        onLaunchWorkshop={() => void handleFixWithWorkshop(activeRunProcess)}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Company Main Line Banner */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white">
+              <Building2 className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                  Company Main Line
+                </span>
+                {company?.domain && (
+                  <span className="font-mono text-xs text-slate-500">
+                    @{company.domain}
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 flex items-center gap-2">
+                {companies.length > 1 ? (
+                  <select
+                    value={activeCompanyId}
+                    onChange={(e) => onSelectCompany(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-lg font-bold text-slate-900"
+                  >
+                    {companies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} {c.domain ? `(${c.domain})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <h1 className="text-xl font-bold text-slate-900">
+                    {company?.name ?? "Loading Company..."}
+                  </h1>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setInviteOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Invite Collaborator ({company?.members.length ?? 1})
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSeedPodcastTemplate()}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Add Podcast Delivery Blueprint
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProcess(null);
+                setBuilderOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Existing Process
+            </button>
+          </div>
+        </div>
+
+        {/* Team & Cross-Domain Collaborator Drawer */}
+        {inviteOpen && company && (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-600">
+                <Users className="h-3.5 w-3.5" />
+                Company Team &amp; External Collaborators (Any Email Domain)
+              </h3>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {company.members.map((m) => (
+                <span
+                  key={m.email}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700"
+                >
+                  <strong>{m.displayName}</strong>
+                  <span className="text-slate-400">{m.email}</span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-500">
+                    {m.role}
+                  </span>
+                </span>
+              ))}
+            </div>
+
+            <form
+              onSubmit={handleInviteCollaborator}
+              className="mt-3 flex flex-wrap gap-2"
+            >
+              <input
+                type="text"
+                value={inviteName}
+                onChange={(e) => setInviteName(e.target.value)}
+                placeholder="Name (e.g., Enrique or Toby)"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <input
+                type="email"
+                required
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="collaborator@otherdomain.com"
+                className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+              >
+                Add Collaborator
+              </button>
+            </form>
+          </div>
+        )}
+      </section>
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+      {info && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+          {info}
+        </div>
+      )}
+
+      {/* Main Grid: Existing Processes (Blueprints) + Live Runs */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section className="space-y-4 lg:col-span-7">
+          <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-600">
+            <GitBranch className="h-4 w-4 text-sky-600" />
+            Existing Company Processes ({processes.length})
+          </h2>
+
+          {processes.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+              <p className="text-sm font-bold text-slate-800">
+                No existing processes mapped yet
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Start by loading your <strong>Podcast Delivery Process</strong>{" "}
+                blueprint or create any repeatable company process from scratch.
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSeedPodcastTemplate()}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Load Podcast Delivery Blueprint
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProcess(null);
+                    setBuilderOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Create Custom Process
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {processes.map((proc) => (
+                <div
+                  key={proc.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-bold text-slate-900">
+                          {proc.name}
+                        </h3>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                          {proc.cadence}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-600">
+                        {proc.description}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingProcess(proc);
+                        setBuilderOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit
+                    </button>
+                  </div>
+
+                  {/* Workstream Pills */}
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {proc.streams.map((s) => (
+                      <span
+                        key={s.id}
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700"
+                      >
+                        <strong>{s.name}</strong> · {s.ownerName}
+                        {s.tool ? ` (${s.tool})` : ""} · {s.tasks.length} tasks
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLaunchingProcess(proc);
+                        setRunTitle(
+                          `${proc.name} — ${formatShortDate(todayISO())}`
+                        );
+                        setRunLaunchDate(todayISO());
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-700"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      Start Live Process Run
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleFixWithWorkshop(proc)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      <Wrench className="h-3.5 w-3.5" />
+                      Fix with 5-Whys Workshop
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Right: Active & Completed Process Runs */}
+        <section className="space-y-4 lg:col-span-5">
+          <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-600">
+            <Calendar className="h-4 w-4 text-indigo-600" />
+            Live Process Runs ({runs.length})
+          </h2>
+
+          {runs.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
+              Click <strong>Start Live Process Run</strong> on any blueprint
+              (e.g., an upcoming Podcast Episode) to auto-schedule all stream
+              due dates and check off tasks.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {runs.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setSelectedRunId(r.id)}
+                  className="block w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-sky-300"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-slate-900">
+                      {r.title}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        r.status === "Completed"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : r.status === "Awaiting Approval"
+                            ? "bg-purple-100 text-purple-800"
+                            : "bg-sky-100 text-sky-800"
+                      }`}
+                    >
+                      {r.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {r.processName} · Launch Day (T0):{" "}
+                    <strong>{formatShortDate(r.launchDate)}</strong>
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Modal: Process Blueprint Builder */}
+      {builderOpen && (
+        <ProcessBuilderModal
+          initialProcess={editingProcess}
+          defaultOwnerName={userDisplayName}
+          onSave={(proc) => saveProcessDoc(activeCompanyId, proc)}
+          onClose={() => {
+            setBuilderOpen(false);
+            setEditingProcess(null);
+          }}
+        />
+      )}
+
+      {/* Modal: Launch Live Process Run */}
+      {launchingProcess && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleStartRun}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <h3 className="text-base font-bold text-slate-900">
+              Start Live Run: {launchingProcess.name}
+            </h3>
+            <p className="text-xs text-slate-500">
+              Pick the target Launch Day (T0) — all pre-launch and post-launch
+              stream dates (e.g. T-5 recording, T+1 backfill, T+7 viral embed)
+              will calculate automatically.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Run / Episode Title
+              </label>
+              <input
+                type="text"
+                required
+                value={runTitle}
+                onChange={(e) => setRunTitle(e.target.value)}
+                placeholder="e.g., Episode #42 — Process Debt"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Launch Day (T0)
+              </label>
+              <input
+                type="date"
+                required
+                value={runLaunchDate}
+                onChange={(e) => setRunLaunchDate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setLaunchingProcess(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+              >
+                {busy ? "Starting..." : "Launch Process Run"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

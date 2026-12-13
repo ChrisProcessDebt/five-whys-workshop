@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { onAuthStateChanged, type User } from "firebase/auth";
 import {
+  Building2,
   Check,
   Copy,
   Database,
@@ -9,13 +11,17 @@ import {
   Sparkles,
   Wifi,
 } from "lucide-react";
+import { CompanyAuthGate } from "./components/CompanyAuthGate";
+import { CompanyHub } from "./components/CompanyHub";
 import { LobbyView } from "./components/LobbyView";
 import { SmsSimulatorDrawer } from "./components/SmsSimulatorDrawer";
 import { Stage1Intake } from "./components/Stage1Intake";
 import { Stage2WhyLoop } from "./components/Stage2WhyLoop";
 import { Stage3BrainstormRank } from "./components/Stage3BrainstormRank";
 import { Stage4ExecutionBoard } from "./components/Stage4ExecutionBoard";
-import { FIRESTORE_DATABASE_ID } from "./lib/firebase";
+import { auth, FIRESTORE_DATABASE_ID } from "./lib/firebase";
+import { signOutUser } from "./services/authService";
+import { resolveUserCompanies } from "./services/companyService";
 import {
   loadSampleWorkspace,
   subscribeWorkspace,
@@ -25,6 +31,7 @@ import {
   getGeminiApiKey,
   setRuntimeGeminiApiKey,
 } from "./services/geminiService";
+import type { CompanyDoc } from "./types/process";
 import type { StageNumber, WorkspaceSnapshot } from "./types/v5";
 
 const SESSION_STORAGE_KEY = "five_whys_v5_active_session";
@@ -43,11 +50,21 @@ const STAGES: Array<{ num: StageNumber; label: string }> = [
 ];
 
 export function App() {
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [companies, setCompanies] = useState<CompanyDoc[]>([]);
+  const [activeCompanyId, setActiveCompanyId] = useState<string | null>(null);
+  const [companyError, setCompanyError] = useState<string | null>(null);
+
+  const [showRoomLobby, setShowRoomLobby] = useState<boolean>(() =>
+    Boolean(parseWorkspaceIdFromUrl())
+  );
   const [directWsId, setDirectWsId] = useState<string | null>(() =>
     parseWorkspaceIdFromUrl()
   );
   const [workspaceId, setWorkspaceId] = useState<string | null>(() => {
     const urlWs = parseWorkspaceIdFromUrl();
+    if (!urlWs) return null;
     try {
       const saved = window.localStorage.getItem(SESSION_STORAGE_KEY);
       if (saved) {
@@ -55,7 +72,7 @@ export function App() {
           workspaceId: string;
           participantId: string;
         };
-        if (!urlWs || urlWs === parsed.workspaceId) {
+        if (urlWs === parsed.workspaceId) {
           return parsed.workspaceId;
         }
       }
@@ -66,6 +83,7 @@ export function App() {
   });
   const [participantId, setParticipantId] = useState<string | null>(() => {
     const urlWs = parseWorkspaceIdFromUrl();
+    if (!urlWs) return null;
     try {
       const saved = window.localStorage.getItem(SESSION_STORAGE_KEY);
       if (saved) {
@@ -73,7 +91,7 @@ export function App() {
           workspaceId: string;
           participantId: string;
         };
-        if (!urlWs || urlWs === parsed.workspaceId) {
+        if (urlWs === parsed.workspaceId) {
           return parsed.participantId;
         }
       }
@@ -96,6 +114,47 @@ export function App() {
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState(() => getGeminiApiKey());
 
+  const isRealSignedInUser = Boolean(authUser && !authUser.isAnonymous);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setAuthUser(u);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!authUser || authUser.isAnonymous) {
+      setCompanies([]);
+      setActiveCompanyId(null);
+      return;
+    }
+    let cancelled = false;
+    setCompanyError(null);
+    void resolveUserCompanies(authUser)
+      .then((list) => {
+        if (cancelled) return;
+        setCompanies(list);
+        if (list.length > 0) {
+          setActiveCompanyId((prev) =>
+            prev && list.some((c) => c.id === prev) ? prev : list[0].id
+          );
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setCompanyError(
+          err instanceof Error
+            ? err.message
+            : "Could not load company workspace."
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser]);
+
   useEffect(() => {
     if (!workspaceId) return;
     const unsub = subscribeWorkspace(workspaceId, (nextSnap) => {
@@ -108,6 +167,7 @@ export function App() {
     setWorkspaceId(wsId);
     setParticipantId(pId);
     setDirectWsId(wsId);
+    setShowRoomLobby(false);
     try {
       window.localStorage.setItem(
         SESSION_STORAGE_KEY,
@@ -119,10 +179,11 @@ export function App() {
     window.history.pushState({}, "", `/workspace/${encodeURIComponent(wsId)}`);
   }
 
-  function handleLeaveWorkspace() {
+  function handleReturnHome() {
     setWorkspaceId(null);
     setParticipantId(null);
     setDirectWsId(null);
+    setShowRoomLobby(false);
     setSmsDrawerOpen(false);
     try {
       window.localStorage.removeItem(SESSION_STORAGE_KEY);
@@ -130,6 +191,11 @@ export function App() {
       // ignore
     }
     window.history.pushState({}, "", "/");
+  }
+
+  async function handleSignOut() {
+    await signOutUser();
+    handleReturnHome();
   }
 
   async function handleLoadSample() {
@@ -190,7 +256,7 @@ export function App() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={handleLeaveWorkspace}
+              onClick={handleReturnHome}
               className="text-left"
             >
               <span className="block text-sm font-extrabold tracking-tight text-slate-900">
@@ -216,7 +282,7 @@ export function App() {
               {snapshot.backendMode === "firestore" ? (
                 <>
                   <Database className="h-3 w-3" />
-                  Firestore Live · five-whys-workshop
+                  Firestore Live
                 </>
               ) : (
                 <>
@@ -228,6 +294,17 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isRealSignedInUser && workspaceId && (
+              <button
+                type="button"
+                onClick={handleReturnHome}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                Company Processes
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => void handleLoadSample()}
@@ -235,9 +312,7 @@ export function App() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-amber-600 disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {loadingSample
-                ? "Loading..."
-                : "Load Sample Workshop & 3-Week Calendar Demo"}
+              {loadingSample ? "Loading..." : "Workshop Demo"}
             </button>
 
             <button
@@ -292,22 +367,29 @@ export function App() {
                   <MessageSquare className="h-3.5 w-3.5" />
                   Simulator
                 </button>
+              </>
+            )}
 
+            {isRealSignedInUser && authUser && (
+              <div className="flex items-center gap-2 border-l border-slate-200 pl-2">
+                <span className="hidden text-xs font-semibold text-slate-600 md:inline">
+                  {authUser.email}
+                </span>
                 <button
                   type="button"
-                  onClick={handleLeaveWorkspace}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                  title="Exit to Lobby"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  title="Sign Out"
                 >
-                  <LogOut className="h-4 w-4" />
+                  <LogOut className="h-3.5 w-3.5" />
                 </button>
-              </>
+              </div>
             )}
           </div>
         </div>
 
-        {/* 5-Stage Stepper Bar */}
-        {workspace && currentParticipant && (
+        {/* 5-Stage Stepper Bar (when inside a 5-Whys Workshop) */}
+        {workspaceId && workspace && currentParticipant && (
           <div className="border-t border-slate-100 bg-slate-50/70">
             <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-4 py-2">
               {STAGES.map((st) => {
@@ -349,72 +431,98 @@ export function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-4 py-6">
-        {!workspaceId ? (
+        {!authReady ? (
+          <div className="py-20 text-center text-sm text-slate-500">
+            Connecting to Firebase...
+          </div>
+        ) : workspaceId ? (
+          !workspace || !currentParticipant ? (
+            <div className="mx-auto max-w-md py-20 text-center">
+              <p className="text-sm font-medium text-slate-600">
+                Syncing workspace from Cloud Firestore...
+              </p>
+              <div className="mt-4 flex justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleLoadSample()}
+                  className="rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600"
+                >
+                  Load Fresh Demo
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReturnHome}
+                  className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Back Home
+                </button>
+              </div>
+            </div>
+          ) : workspace.stage === 1 ? (
+            <Stage1Intake
+              workspace={workspace}
+              participants={snapshot.participants}
+              currentParticipant={currentParticipant}
+            />
+          ) : workspace.stage === 2 ? (
+            <Stage2WhyLoop
+              workspace={workspace}
+              participants={snapshot.participants}
+              currentParticipant={currentParticipant}
+            />
+          ) : workspace.stage === 3 ? (
+            <Stage3BrainstormRank
+              workspace={workspace}
+              participants={snapshot.participants}
+              tracks={snapshot.tracks}
+              currentParticipant={currentParticipant}
+            />
+          ) : (
+            <Stage4ExecutionBoard
+              workspace={workspace}
+              participants={snapshot.participants}
+              tracks={snapshot.tracks}
+              smsQueue={snapshot.smsQueue}
+              currentParticipant={currentParticipant}
+              onOpenSmsDrawer={() => setSmsDrawerOpen(true)}
+            />
+          )
+        ) : showRoomLobby ? (
           <LobbyView
             directWorkspaceId={directWsId}
             onEnterWorkspace={enterWorkspace}
             onLoadSample={handleLoadSample}
             loadingSample={loadingSample}
           />
-        ) : !workspace || !currentParticipant ? (
-          <div className="mx-auto max-w-md py-20 text-center">
-            <p className="text-sm font-medium text-slate-600">
-              Syncing workspace from Cloud Firestore...
-            </p>
-            <p className="mt-2 text-xs text-slate-400">
-              If this link is from an expired or local-only session, load a fresh
-              live demo or return to the lobby.
-            </p>
-            <div className="mt-4 flex justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleLoadSample()}
-                className="rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600"
-              >
-                Load Fresh Demo
-              </button>
-              <button
-                type="button"
-                onClick={handleLeaveWorkspace}
-                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Back to Lobby
-              </button>
+        ) : isRealSignedInUser && authUser ? (
+          companyError ? (
+            <div className="mx-auto max-w-md rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+              {companyError}
             </div>
-          </div>
-        ) : workspace.stage === 1 ? (
-          <Stage1Intake
-            workspace={workspace}
-            participants={snapshot.participants}
-            currentParticipant={currentParticipant}
-          />
-        ) : workspace.stage === 2 ? (
-          <Stage2WhyLoop
-            workspace={workspace}
-            participants={snapshot.participants}
-            currentParticipant={currentParticipant}
-          />
-        ) : workspace.stage === 3 ? (
-          <Stage3BrainstormRank
-            workspace={workspace}
-            participants={snapshot.participants}
-            tracks={snapshot.tracks}
-            currentParticipant={currentParticipant}
-          />
+          ) : activeCompanyId ? (
+            <CompanyHub
+              user={authUser}
+              companies={companies}
+              activeCompanyId={activeCompanyId}
+              onSelectCompany={setActiveCompanyId}
+              onOpenWorkshop={enterWorkspace}
+            />
+          ) : (
+            <div className="py-20 text-center text-sm text-slate-500">
+              Setting up your Company Main Line...
+            </div>
+          )
         ) : (
-          <Stage4ExecutionBoard
-            workspace={workspace}
-            participants={snapshot.participants}
-            tracks={snapshot.tracks}
-            smsQueue={snapshot.smsQueue}
-            currentParticipant={currentParticipant}
-            onOpenSmsDrawer={() => setSmsDrawerOpen(true)}
+          <CompanyAuthGate
+            onLoadSampleDemo={handleLoadSample}
+            loadingSample={loadingSample}
+            onOpenRoomLobby={() => setShowRoomLobby(true)}
           />
         )}
       </main>
 
       {/* Stage 5: Two-Way SMS Simulator & Calendar Time-Skip Drawer */}
-      {workspace && currentParticipant && (
+      {workspaceId && workspace && currentParticipant && (
         <SmsSimulatorDrawer
           open={smsDrawerOpen}
           onClose={() => setSmsDrawerOpen(false)}

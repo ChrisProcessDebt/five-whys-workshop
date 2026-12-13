@@ -1,0 +1,85 @@
+export type StreamColor = "sky" | "indigo" | "teal" | "amber" | "emerald";
+export type ProcessStatus = "Active" | "Draft" | "Needs Improvement";
+export type RunStatus = "In Progress" | "Awaiting Approval" | "Completed";
+export type StreamRunStatus =
+  | "Pending"
+  | "In Progress"
+  | "Awaiting Approval"
+  | "Completed";
+
+export interface CompanyMember {
+  email: string;
+  displayName: string;
+  role: "owner" | "member" | "collaborator";
+  domain: string;
+}
+
+export interface CompanyDoc {
+  id: string;
+  name: string;
+  domain: string;
+  ownerUid: string;
+  createdAt: string;
+  memberEmails: string[];
+  members: CompanyMember[];
+}
+
+export interface ProcessTaskTemplate {
+  id: string;
+  title: string;
+  ownerName: string;
+  tool: string;
+  dayOffset: number; // relative to Launch Day (T0), e.g., -5, 0, +1, +7
+  requiresApproval: boolean;
+}
+
+export interface ProcessStreamTemplate {
+  id: string;
+  name: string;
+  color: StreamColor;
+  ownerName: string;
+  tool: string;
+  dayOffset: number; // target completion day relative to Launch Day (T0)
+  dependsOnStreamId: string | null;
+  requiresApproval: boolean;
+  tasks: ProcessTaskTemplate[];
+}
+
+export interface ProcessDoc {
+  id: string;
+  name: string;
+  description: string;
+  ownerName: string;
+  cadence: string;
+  status: ProcessStatus;
+  createdAt: string;
+  updatedAt: string;
+  streams: ProcessStreamTemplate[];
+  linkedWorkshopId: string | null;
+}
+
+export interface TaskRunState {
+  completed: boolean;
+  completedBy?: string;
+  completedAt?: string;
+  note?: string;
+}
+
+export interface StreamRunState {
+  status: StreamRunStatus;
+  approvedBy?: string;
+  note?: string;
+  tasks: Record<string, TaskRunState>;
+}
+
+export interface ProcessRunDoc {
+  id: string;
+  processId: string;
+  processName: string;
+  title: string;
+  launchDate: string; // YYYY-MM-DD (T0)
+  status: RunStatus;
+  createdAt: string;
+  updatedAt: string;
+  streamStates: Record<string, StreamRunState>;
+}

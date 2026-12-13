@@ -1,0 +1,336 @@
+import {
+  ArrowLeft,
+  Calendar,
+  CheckCircle2,
+  Circle,
+  Link2,
+  ShieldCheck,
+  Wrench,
+} from "lucide-react";
+import type {
+  ProcessDoc,
+  ProcessRunDoc,
+  StreamColor,
+  StreamRunState,
+} from "../types/process";
+import { addDaysISO, formatShortDate } from "../utils/dates";
+
+interface ProcessRunViewProps {
+  companyName: string;
+  process: ProcessDoc;
+  run: ProcessRunDoc;
+  currentUserLabel: string;
+  onUpdateRun: (updated: ProcessRunDoc) => Promise<void>;
+  onBack: () => void;
+  onLaunchWorkshop: () => void;
+}
+
+const STREAM_BORDER: Record<StreamColor, string> = {
+  sky: "border-l-sky-500",
+  indigo: "border-l-indigo-500",
+  teal: "border-l-teal-500",
+  amber: "border-l-amber-500",
+  emerald: "border-l-emerald-500",
+};
+
+function formatOffsetBadge(offset: number): string {
+  if (offset === 0) return "Launch Day (T0)";
+  return offset > 0 ? `T+${offset}d` : `T${offset}d`;
+}
+
+export function ProcessRunView({
+  companyName,
+  process,
+  run,
+  currentUserLabel,
+  onUpdateRun,
+  onBack,
+  onLaunchWorkshop,
+}: ProcessRunViewProps) {
+  function recomputeRun(nextStates: Record<string, StreamRunState>): ProcessRunDoc {
+    // Unlock downstream streams whose prerequisite is now Completed
+    const resolved: Record<string, StreamRunState> = { ...nextStates };
+    for (const stream of process.streams) {
+      const state = resolved[stream.id] ?? { status: "Pending", tasks: {} };
+      if (state.status === "Pending" && stream.dependsOnStreamId) {
+        const prereqState = resolved[stream.dependsOnStreamId];
+        if (prereqState?.status === "Completed") {
+          resolved[stream.id] = { ...state, status: "In Progress" };
+        }
+      }
+    }
+
+    const statuses = process.streams.map(
+      (s) => resolved[s.id]?.status ?? "Pending"
+    );
+    const allCompleted = statuses.every((st) => st === "Completed");
+    const anyAwaiting = statuses.some((st) => st === "Awaiting Approval");
+
+    return {
+      ...run,
+      status: allCompleted
+        ? "Completed"
+        : anyAwaiting
+          ? "Awaiting Approval"
+          : "In Progress",
+      streamStates: resolved,
+    };
+  }
+
+  async function toggleTask(streamId: string, taskId: string) {
+    const stream = process.streams.find((s) => s.id === streamId);
+    if (!stream) return;
+
+    const currentState: StreamRunState = run.streamStates[streamId] ?? {
+      status: "In Progress",
+      tasks: {},
+    };
+    const prevTask = currentState.tasks[taskId] ?? { completed: false };
+    const nextCompleted = !prevTask.completed;
+
+    const nextTasks = {
+      ...currentState.tasks,
+      [taskId]: {
+        completed: nextCompleted,
+        completedBy: nextCompleted ? currentUserLabel : undefined,
+        completedAt: nextCompleted ? new Date().toISOString() : undefined,
+      },
+    };
+
+    const allTasksDone =
+      stream.tasks.length > 0 &&
+      stream.tasks.every((t) => nextTasks[t.id]?.completed);
+
+    // Check if stream requires approval (explicitly flagged OR another stream depends on it)
+    const hasDependents = process.streams.some(
+      (other) => other.dependsOnStreamId === stream.id
+    );
+    const needsApproval = stream.requiresApproval || hasDependents;
+
+    let nextStreamStatus: StreamRunState["status"] = "In Progress";
+    if (allTasksDone) {
+      nextStreamStatus = needsApproval ? "Awaiting Approval" : "Completed";
+    }
+
+    const updated = recomputeRun({
+      ...run.streamStates,
+      [streamId]: {
+        ...currentState,
+        status: nextStreamStatus,
+        tasks: nextTasks,
+      },
+    });
+    await onUpdateRun(updated);
+  }
+
+  async function approveStream(streamId: string) {
+    const currentState: StreamRunState = run.streamStates[streamId] ?? {
+      status: "Awaiting Approval",
+      tasks: {},
+    };
+    const updated = recomputeRun({
+      ...run.streamStates,
+      [streamId]: {
+        ...currentState,
+        status: "Completed",
+        approvedBy: currentUserLabel,
+      },
+    });
+    await onUpdateRun(updated);
+  }
+
+  const totalTasks = process.streams.reduce((sum, s) => sum + s.tasks.length, 0);
+  const completedTasks = process.streams.reduce(
+    (sum, s) =>
+      sum +
+      s.tasks.filter((t) => run.streamStates[s.id]?.tasks[t.id]?.completed)
+        .length,
+    0
+  );
+  const pct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div>
+          <button
+            type="button"
+            onClick={onBack}
+            className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to {companyName} Processes
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-bold text-slate-900">{run.title}</h2>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                run.status === "Completed"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : run.status === "Awaiting Approval"
+                    ? "bg-purple-100 text-purple-800"
+                    : "bg-sky-100 text-sky-800"
+              }`}
+            >
+              {run.status}
+            </span>
+          </div>
+          <p className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+            <span>
+              Blueprint: <strong>{process.name}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Calendar className="h-3.5 w-3.5 text-sky-600" />
+              Launch Day (T0): <strong>{formatShortDate(run.launchDate)}</strong>
+            </span>
+            <span>
+              Progress: <strong>{completedTasks}/{totalTasks} tasks ({pct}%)</strong>
+            </span>
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onLaunchWorkshop}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+        >
+          <Wrench className="h-3.5 w-3.5" />
+          Something Broken? Run 5-Whys Workshop
+        </button>
+      </div>
+
+      {/* Workstream Cards with Individual Roll-Up Tasks */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {process.streams.map((stream) => {
+          const state: StreamRunState = run.streamStates[stream.id] ?? {
+            status: stream.dependsOnStreamId ? "Pending" : "In Progress",
+            tasks: {},
+          };
+          const prereq = stream.dependsOnStreamId
+            ? process.streams.find((s) => s.id === stream.dependsOnStreamId)
+            : null;
+          const prereqDone =
+            !prereq || run.streamStates[prereq.id]?.status === "Completed";
+          const targetDue = addDaysISO(run.launchDate, stream.dayOffset);
+          const hasDependents = process.streams.some(
+            (other) => other.dependsOnStreamId === stream.id
+          );
+          const needsApproval = stream.requiresApproval || hasDependents;
+
+          return (
+            <div
+              key={stream.id}
+              className={`rounded-2xl border border-slate-200 border-l-4 ${STREAM_BORDER[stream.color]} bg-white p-4 shadow-xs ${
+                !prereqDone ? "opacity-80" : ""
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {stream.name}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Owner: <strong>{stream.ownerName || "Unassigned"}</strong>
+                    {stream.tool ? ` · Tool: ${stream.tool}` : ""}
+                  </p>
+                </div>
+                <div className="flex flex-col items-end gap-1">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      state.status === "Completed"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : state.status === "Awaiting Approval"
+                          ? "bg-purple-100 text-purple-800"
+                          : state.status === "Pending"
+                            ? "bg-slate-100 text-slate-600"
+                            : "bg-sky-100 text-sky-800"
+                    }`}
+                  >
+                    {state.status}
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Due {formatShortDate(targetDue)} ({formatOffsetBadge(stream.dayOffset)})
+                  </span>
+                </div>
+              </div>
+
+              {prereq && !prereqDone && (
+                <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+                  <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  Waiting on: <strong>{prereq.name}</strong>
+                </div>
+              )}
+
+              {needsApproval && state.status !== "Completed" && (
+                <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700">
+                  <ShieldCheck className="h-3 w-3" />
+                  Approval Required
+                  {hasDependents ? " (Downstream Dependency)" : " (Policy)"}
+                </div>
+              )}
+
+              <ul className="mt-3 space-y-2 border-t border-slate-100 pt-3">
+                {stream.tasks.map((task) => {
+                  const tState = state.tasks[task.id] ?? { completed: false };
+                  const taskDate = addDaysISO(run.launchDate, task.dayOffset);
+                  return (
+                    <li key={task.id}>
+                      <button
+                        type="button"
+                        disabled={!prereqDone}
+                        onClick={() => void toggleTask(stream.id, task.id)}
+                        className="flex w-full items-start gap-2.5 rounded-lg p-1.5 text-left transition hover:bg-slate-50 disabled:cursor-not-allowed"
+                      >
+                        {tState.completed ? (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                        ) : (
+                          <Circle className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <span
+                            className={`block text-xs font-medium ${
+                              tState.completed
+                                ? "text-slate-400 line-through"
+                                : "text-slate-800"
+                            }`}
+                          >
+                            {task.title}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-slate-400">
+                            {task.ownerName}
+                            {task.tool ? ` · ${task.tool}` : ""} ·{" "}
+                            {formatShortDate(taskDate)} (
+                            {formatOffsetBadge(task.dayOffset)})
+                          </span>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {state.status === "Awaiting Approval" && (
+                <div className="mt-3 border-t border-purple-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => void approveStream(stream.id)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    Approve &amp; Roll Up Into Process
+                  </button>
+                </div>
+              )}
+
+              {state.status === "Completed" && state.approvedBy && (
+                <p className="mt-2.5 text-[11px] font-medium text-emerald-700">
+                  ✓ Approved by {state.approvedBy}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
