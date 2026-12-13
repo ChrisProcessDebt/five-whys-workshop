@@ -109,6 +109,7 @@ export interface TaskRunState {
 export interface StreamRunState {
   status: StreamRunStatus;
   approvedBy?: string;
+  completedAt?: string;
   note?: string;
   tasks: Record<string, TaskRunState>;
 }
@@ -120,6 +121,7 @@ export interface ProcessRunDoc {
   title: string;
   launchDate: string; // YYYY-MM-DD (T0)
   status: RunStatus;
+  completedAt?: string;
   createdAt: string;
   updatedAt: string;
   streamStates: Record<string, StreamRunState>;

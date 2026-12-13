@@ -6,7 +6,13 @@ import type {
   StreamColor,
   StreamRunState,
 } from "../types/process";
-import { addDaysISO, formatShortDate, todayISO } from "../utils/dates";
+import {
+  addDaysISO,
+  diffDays,
+  formatShortDate,
+  toDateOnlyISO,
+  todayISO,
+} from "../utils/dates";
 
 interface ProcessRunGraphSvgProps {
   companyName: string;
@@ -52,18 +58,46 @@ export function ProcessRunGraphSvg({
 }: ProcessRunGraphSvgProps) {
   const [compact, setCompact] = useState(false);
 
+  const todayIso = todayISO();
+
+  const getStreamCompletedDate = (state: StreamRunState): string | null => {
+    const direct = toDateOnlyISO(state.completedAt);
+    if (direct) return direct;
+    const taskDates = Object.values(state.tasks)
+      .filter((t) => t.completed)
+      .map((t) => toDateOnlyISO(t.completedAt))
+      .filter((d): d is string => Boolean(d))
+      .sort();
+    if (taskDates.length > 0) return taskDates[taskDates.length - 1];
+    return state.status === "Completed" ? todayIso : null;
+  };
+
   const { minOffset, maxOffset } = useMemo(() => {
-    const offsets: number[] = [0];
+    const offsets: number[] = [0, diffDays(run.launchDate, todayIso)];
     for (const s of process.streams) {
       offsets.push(s.dayOffset);
       for (const t of s.tasks) {
         offsets.push(t.dayOffset);
       }
+      const st = run.streamStates[s.id];
+      if (st) {
+        const sDone = toDateOnlyISO(st.completedAt);
+        if (sDone) offsets.push(diffDays(run.launchDate, sDone));
+        for (const ts of Object.values(st.tasks)) {
+          if (ts.completed) {
+            const tDone = toDateOnlyISO(ts.completedAt);
+            if (tDone) offsets.push(diffDays(run.launchDate, tDone));
+          }
+        }
+      }
     }
+    const rDone = toDateOnlyISO(run.completedAt);
+    if (rDone) offsets.push(diffDays(run.launchDate, rDone));
+
     const min = Math.min(...offsets) - 1;
     const max = Math.max(...offsets) + 2;
     return { minOffset: min, maxOffset: max };
-  }, [process.streams]);
+  }, [process.streams, run.launchDate, run.streamStates, run.completedAt, todayIso]);
 
   const totalDays = Math.max(10, maxOffset - minOffset);
   const pxPerDay = compact ? 38 : 62;
@@ -89,32 +123,78 @@ export function ProcessRunGraphSvg({
     return ticks;
   }, [minOffset, maxOffset, run.launchDate, pxPerDay]);
 
+  const runCompleted = run.status === "Completed";
+  const runCompletedDate = useMemo(() => {
+    if (!runCompleted) return null;
+    const direct = toDateOnlyISO(run.completedAt);
+    if (direct) return direct;
+    const streamDates = process.streams
+      .map((s) => {
+        const st = run.streamStates[s.id];
+        return st ? getStreamCompletedDate(st) : null;
+      })
+      .filter((d): d is string => Boolean(d))
+      .sort();
+    return streamDates.length > 0
+      ? streamDates[streamDates.length - 1]
+      : todayIso;
+  }, [runCompleted, run.completedAt, run.streamStates, process.streams, todayIso]);
+
   const runStartOffset = useMemo(() => {
-    const all = process.streams.flatMap((s) => [
-      s.dayOffset,
-      ...s.tasks.map((t) => t.dayOffset),
-    ]);
+    const all = process.streams.flatMap((s) => {
+      const st = run.streamStates[s.id];
+      const completedOffsets: number[] = [];
+      if (st) {
+        const sDone = toDateOnlyISO(st.completedAt);
+        if (sDone) completedOffsets.push(diffDays(run.launchDate, sDone));
+        for (const ts of Object.values(st.tasks)) {
+          if (ts.completed) {
+            const tDone = toDateOnlyISO(ts.completedAt);
+            if (tDone) completedOffsets.push(diffDays(run.launchDate, tDone));
+          }
+        }
+      }
+      return [s.dayOffset, ...s.tasks.map((t) => t.dayOffset), ...completedOffsets];
+    });
     return all.length ? Math.min(...all) : 0;
-  }, [process.streams]);
+  }, [process.streams, run.launchDate, run.streamStates]);
 
   const runEndOffset = useMemo(() => {
-    const all = process.streams.flatMap((s) => [
-      s.dayOffset,
-      ...s.tasks.map((t) => t.dayOffset),
-    ]);
+    const all = process.streams.flatMap((s) => {
+      const st = run.streamStates[s.id];
+      const completedOffsets: number[] = [];
+      if (st) {
+        const sDone = toDateOnlyISO(st.completedAt);
+        if (sDone) completedOffsets.push(diffDays(run.launchDate, sDone));
+        for (const ts of Object.values(st.tasks)) {
+          if (ts.completed) {
+            const tDone = toDateOnlyISO(ts.completedAt);
+            if (tDone) completedOffsets.push(diffDays(run.launchDate, tDone));
+          }
+        }
+      }
+      return [s.dayOffset, ...s.tasks.map((t) => t.dayOffset), ...completedOffsets];
+    });
     return all.length ? Math.max(...all) : 0;
-  }, [process.streams]);
+  }, [process.streams, run.launchDate, run.streamStates]);
 
   const runForkX = offsetToX(runStartOffset) - pxPerDay * 0.65;
   const runBodyStartX = offsetToX(runStartOffset);
-  const runBodyEndX = offsetToX(runEndOffset) + pxPerDay * 0.45;
-  const runRejoinX = runBodyEndX + pxPerDay * 0.75;
+  const runRejoinX =
+    runCompleted && runCompletedDate
+      ? Math.max(
+          runBodyStartX + pxPerDay * 0.8,
+          offsetToX(diffDays(run.launchDate, runCompletedDate))
+        )
+      : offsetToX(runEndOffset) + pxPerDay * 1.2;
+  const runBodyEndX =
+    runCompleted && runCompletedDate
+      ? Math.max(runBodyStartX + 20, runRejoinX - pxPerDay * 0.55)
+      : offsetToX(runEndOffset) + pxPerDay * 0.45;
 
   const launchX = offsetToX(0);
-  const todayIso = todayISO();
   const todayTick = dateTicks.find((t) => t.iso === todayIso);
 
-  const runCompleted = run.status === "Completed";
   const runColor = runCompleted
     ? "#10b981"
     : run.status === "Awaiting Approval"
@@ -339,8 +419,8 @@ export function ProcessRunGraphSvg({
             strokeWidth={2}
           >
             <title>
-              {runCompleted
-                ? `${run.title} completed and rejoined ${companyName}`
+              {runCompleted && runCompletedDate
+                ? `${run.title} completed on ${formatShortDate(runCompletedDate)} and rejoined ${companyName}`
                 : "Target rejoin into Company Main Line once all streams complete"}
             </title>
           </circle>
@@ -397,31 +477,82 @@ export function ProcessRunGraphSvg({
                   ? "#94a3b8"
                   : STREAM_HEX[stream.color];
 
-            // Compute start offset from prerequisite or earliest task
+            // Compute actual vs scheduled offsets for tasks and rejoin
             const prereq = stream.dependsOnStreamId
               ? process.streams.find((p) => p.id === stream.dependsOnStreamId)
               : null;
-            const taskOffsets = stream.tasks.map((t) => t.dayOffset);
-            const earliestTask = taskOffsets.length
-              ? Math.min(...taskOffsets)
-              : stream.dayOffset;
-            const latestTask = taskOffsets.length
-              ? Math.max(...taskOffsets, stream.dayOffset)
-              : stream.dayOffset;
+            const streamCompletedDate = isCompleted
+              ? getStreamCompletedDate(state)
+              : null;
+            const completedOffset = streamCompletedDate
+              ? diffDays(run.launchDate, streamCompletedDate)
+              : null;
+
+            const taskDisplayPoints = stream.tasks.map((task) => {
+              const tState = state.tasks[task.id];
+              const done = Boolean(tState?.completed);
+              const doneDate = done
+                ? toDateOnlyISO(tState?.completedAt) ??
+                  streamCompletedDate ??
+                  todayIso
+                : null;
+              const effectiveOffset = doneDate
+                ? diffDays(run.launchDate, doneDate)
+                : task.dayOffset;
+              return { task, done, doneDate, effectiveOffset };
+            });
+
+            const effectiveOffsets = taskDisplayPoints.map(
+              (p) => p.effectiveOffset
+            );
+            const earliestOffset = effectiveOffsets.length
+              ? Math.min(
+                  ...effectiveOffsets,
+                  ...(completedOffset !== null ? [completedOffset] : [])
+                )
+              : completedOffset !== null
+                ? Math.min(stream.dayOffset, completedOffset)
+                : stream.dayOffset;
+            const latestOffset = effectiveOffsets.length
+              ? Math.max(
+                  ...effectiveOffsets,
+                  ...(completedOffset !== null
+                    ? [completedOffset]
+                    : [stream.dayOffset])
+                )
+              : completedOffset !== null
+                ? completedOffset
+                : stream.dayOffset;
 
             const startOffset = prereq
-              ? Math.min(prereq.dayOffset, earliestTask)
-              : earliestTask;
-            const forkFromX = Math.max(runBodyStartX, offsetToX(startOffset) - 24);
-            const streamStartX = Math.max(forkFromX + 20, offsetToX(earliestTask));
-            const streamEndX = Math.max(
-              streamStartX + 36,
-              offsetToX(latestTask)
+              ? Math.min(prereq.dayOffset, earliestOffset)
+              : earliestOffset;
+
+            // Rejoin lands on the EXACT completion date when completed
+            const rejoinToX =
+              isCompleted && completedOffset !== null
+                ? offsetToX(completedOffset)
+                : Math.min(
+                    runBodyEndX,
+                    offsetToX(latestOffset) + Math.max(28, pxPerDay * 0.55)
+                  );
+
+            const minCurveDx = Math.min(28, pxPerDay * 0.48);
+            const rawForkX = Math.max(
+              runBodyStartX,
+              offsetToX(startOffset) - 24
             );
-            const rejoinToX = Math.min(
-              runBodyEndX,
-              streamEndX + Math.max(28, pxPerDay * 0.55)
+            const forkFromX =
+              isCompleted && rawForkX > rejoinToX - minCurveDx - 20
+                ? Math.max(runBodyStartX, rejoinToX - minCurveDx - 36)
+                : rawForkX;
+            const streamStartX = Math.min(
+              rejoinToX - minCurveDx,
+              Math.max(forkFromX + 16, offsetToX(earliestOffset))
             );
+            const streamEndX = isCompleted
+              ? Math.max(streamStartX, rejoinToX - minCurveDx)
+              : Math.max(streamStartX + 36, offsetToX(latestOffset));
 
             return (
               <g
@@ -533,21 +664,24 @@ export function ProcessRunGraphSvg({
                     stroke="#ffffff"
                     strokeWidth={2}
                   >
-                    <title>{`${stream.name} completed and rejoined ${run.title}`}</title>
+                    <title>
+                      {streamCompletedDate
+                        ? `${stream.name} completed on ${formatShortDate(streamCompletedDate)} and rejoined ${run.title}`
+                        : `${stream.name} completed and rejoined ${run.title}`}
+                    </title>
                   </circle>
                 )}
 
                 {/* Individual Task Nodes along the Stream */}
-                {stream.tasks.map((task, tIdx) => {
-                  const done = Boolean(state.tasks[task.id]?.completed);
-                  // Slight horizontal nudge if two tasks share the same dayOffset
-                  const sameDayIndex = stream.tasks
+                {taskDisplayPoints.map((pt, tIdx) => {
+                  const { task, done, doneDate, effectiveOffset } = pt;
+                  const dueDate = addDaysISO(run.launchDate, task.dayOffset);
+                  // Slight horizontal nudge if two tasks fall on the same effective date
+                  const sameDayIndex = taskDisplayPoints
                     .slice(0, tIdx)
-                    .filter((prev) => prev.dayOffset === task.dayOffset).length;
-                  const tx = Math.min(
-                    streamEndX,
-                    offsetToX(task.dayOffset) + sameDayIndex * 16
-                  );
+                    .filter((prev) => prev.effectiveOffset === effectiveOffset)
+                    .length;
+                  const tx = offsetToX(effectiveOffset) + sameDayIndex * 14;
                   return (
                     <g
                       key={task.id}
@@ -565,7 +699,11 @@ export function ProcessRunGraphSvg({
                         stroke={done ? "#ffffff" : stroke}
                         strokeWidth={2.2}
                       >
-                        <title>{`${task.title} (${done ? "Completed" : "Pending"} · ${formatShortDate(addDaysISO(run.launchDate, task.dayOffset))})`}</title>
+                        <title>
+                          {done && doneDate
+                            ? `${task.title} (Completed ${formatShortDate(doneDate)} · Due ${formatShortDate(dueDate)})`
+                            : `${task.title} (Pending · Due ${formatShortDate(dueDate)})`}
+                        </title>
                       </circle>
                     </g>
                   );
@@ -580,7 +718,9 @@ export function ProcessRunGraphSvg({
                   fill={stroke}
                 >
                   {isCompleted
-                    ? "✓ Rejoined"
+                    ? streamCompletedDate
+                      ? `✓ Rejoined ${formatShortDate(streamCompletedDate)}`
+                      : "✓ Rejoined"
                     : isAwaiting
                       ? "⏳ Approval"
                       : isPending

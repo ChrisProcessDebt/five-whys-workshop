@@ -536,7 +536,7 @@ export function CompanyHub({
           ? {
               completed: true,
               completedBy: userDisplayName,
-              completedAt: new Date().toISOString(),
+              completedAt: todayISO(),
               ...(prevTask.checklistDone
                 ? { checklistDone: prevTask.checklistDone }
                 : {}),
@@ -566,7 +566,10 @@ export function CompanyHub({
         tasks: nextTasks,
         ...(currState.note ? { note: currState.note } : {}),
         ...(nextStreamStatus === "Completed"
-          ? { approvedBy: currState.approvedBy || userDisplayName }
+          ? {
+              approvedBy: currState.approvedBy || userDisplayName,
+              completedAt: currState.completedAt || todayISO(),
+            }
           : {}),
       },
     };
@@ -594,9 +597,13 @@ export function CompanyHub({
         ? ("Awaiting Approval" as const)
         : ("In Progress" as const);
 
+    const { completedAt: _prevRunCompletedAt, ...runWithoutCompleted } = targetRun;
     await updateProcessRun(activeCompanyId, {
-      ...targetRun,
+      ...runWithoutCompleted,
       status: nextRunStatus,
+      ...(nextRunStatus === "Completed"
+        ? { completedAt: targetRun.completedAt || todayISO() }
+        : {}),
       streamStates: nextStreamStates,
     });
   }

@@ -216,13 +216,17 @@ export function ProcessRunView({
     const allCompleted = statuses.every((st) => st === "Completed");
     const anyAwaiting = statuses.some((st) => st === "Awaiting Approval");
 
+    const { completedAt: _prevCompletedAt, ...runWithoutCompleted } = run;
     return {
-      ...run,
+      ...runWithoutCompleted,
       status: allCompleted
         ? "Completed"
         : anyAwaiting
           ? "Awaiting Approval"
           : "In Progress",
+      ...(allCompleted
+        ? { completedAt: run.completedAt || todayISO() }
+        : {}),
       streamStates: resolved,
     };
   }
@@ -246,7 +250,7 @@ export function ProcessRunView({
       ? {
           completed: true,
           completedBy: currentUserLabel,
-          completedAt: new Date().toISOString(),
+          completedAt: todayISO(),
           ...(prevTask.checklistDone
             ? { checklistDone: prevTask.checklistDone }
             : {}),
@@ -281,8 +285,13 @@ export function ProcessRunView({
       status: nextStreamStatus,
       tasks: nextTasks,
       ...(currentState.note ? { note: currentState.note } : {}),
-      ...(nextStreamStatus === "Completed" && currentState.approvedBy
-        ? { approvedBy: currentState.approvedBy }
+      ...(nextStreamStatus === "Completed"
+        ? {
+            completedAt: currentState.completedAt || todayISO(),
+            ...(currentState.approvedBy
+              ? { approvedBy: currentState.approvedBy }
+              : {}),
+          }
         : {}),
     };
 
@@ -336,7 +345,10 @@ export function ProcessRunView({
       tasks: currentState.tasks,
       ...(currentState.note ? { note: currentState.note } : {}),
       ...(nextStatus === "Completed"
-        ? { approvedBy: currentState.approvedBy || currentUserLabel }
+        ? {
+            approvedBy: currentState.approvedBy || currentUserLabel,
+            completedAt: currentState.completedAt || todayISO(),
+          }
         : {}),
     };
     const updated = recomputeRun({

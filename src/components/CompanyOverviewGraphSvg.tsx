@@ -1,7 +1,13 @@
 import { useMemo, useState } from "react";
 import { Layers } from "lucide-react";
 import type { ProcessDoc, ProcessRunDoc } from "../types/process";
-import { addDaysISO, diffDays, formatShortDate, todayISO } from "../utils/dates";
+import {
+  addDaysISO,
+  diffDays,
+  formatShortDate,
+  toDateOnlyISO,
+  todayISO,
+} from "../utils/dates";
 
 export interface CompanyProcessTreeItem {
   process: ProcessDoc;
@@ -58,6 +64,25 @@ function getProcessOffsetSpan(proc: ProcessDoc): { min: number; max: number } {
   };
 }
 
+function getRunCompletedDate(run: ProcessRunDoc, today: string): string | null {
+  if (run.status !== "Completed") return null;
+  const direct = toDateOnlyISO(run.completedAt);
+  if (direct) return direct;
+  const dates: string[] = [];
+  for (const st of Object.values(run.streamStates)) {
+    const sDate = toDateOnlyISO(st.completedAt);
+    if (sDate) dates.push(sDate);
+    for (const t of Object.values(st.tasks)) {
+      if (t.completed) {
+        const tDate = toDateOnlyISO(t.completedAt);
+        if (tDate) dates.push(tDate);
+      }
+    }
+  }
+  dates.sort();
+  return dates.length > 0 ? dates[dates.length - 1] : today;
+}
+
 export function CompanyOverviewGraphSvg({
   companyName,
   trees,
@@ -74,6 +99,8 @@ export function CompanyOverviewGraphSvg({
       for (const r of item.runs) {
         dates.push(addDaysISO(r.launchDate, span.min));
         dates.push(addDaysISO(r.launchDate, span.max));
+        const doneIso = getRunCompletedDate(r, today);
+        if (doneIso) dates.push(doneIso);
       }
       if (item.nextOpenDate) {
         dates.push(addDaysISO(item.nextOpenDate, Math.min(0, span.min)));
@@ -223,19 +250,30 @@ export function CompanyOverviewGraphSvg({
             return (
               <g key={proc.id}>
                 {procRuns.map((run) => {
-                  const runStartIso = addDaysISO(run.launchDate, span.min);
-                  const runEndIso = addDaysISO(run.launchDate, span.max);
-                  const forkX = Math.max(LEFT_PAD, dateToX(runStartIso) - 14);
-                  const bodyStartX = Math.max(forkX + 10, dateToX(runStartIso));
-                  const launchX = dateToX(run.launchDate);
-                  const bodyEndX = Math.max(
-                    bodyStartX + 24,
-                    dateToX(runEndIso)
-                  );
-                  const rejoinX = bodyEndX + 14;
-
                   const isCompleted = run.status === "Completed";
                   const isAwaiting = run.status === "Awaiting Approval";
+                  const completedIso = getRunCompletedDate(run, today);
+
+                  const runStartIso = addDaysISO(run.launchDate, span.min);
+                  const runEndIso = addDaysISO(run.launchDate, span.max);
+                  const launchX = dateToX(run.launchDate);
+
+                  const rejoinX =
+                    isCompleted && completedIso
+                      ? Math.max(LEFT_PAD + 28, dateToX(completedIso))
+                      : Math.max(
+                          dateToX(runStartIso) + 38,
+                          dateToX(runEndIso) + 14
+                        );
+                  const bodyEndX = isCompleted
+                    ? Math.max(LEFT_PAD + 14, rejoinX - 14)
+                    : Math.max(dateToX(runStartIso) + 24, dateToX(runEndIso));
+                  const bodyStartX = Math.min(
+                    bodyEndX - 10,
+                    Math.max(LEFT_PAD + 10, dateToX(runStartIso))
+                  );
+                  const forkX = Math.max(LEFT_PAD, bodyStartX - 14);
+
                   const stroke = isCompleted
                     ? "#10b981"
                     : isAwaiting
@@ -261,7 +299,10 @@ export function CompanyOverviewGraphSvg({
 
                   const infoPayload: HoverInfo = {
                     title: `${proc.name} (${formatShortDate(run.launchDate)})`,
-                    subtitle: `${pct}% complete (${doneTasks}/${totalTasks} tasks) · ${proc.ownerName}`,
+                    subtitle:
+                      isCompleted && completedIso
+                        ? `Completed ${formatShortDate(completedIso)} · ${proc.ownerName}`
+                        : `${pct}% complete (${doneTasks}/${totalTasks} tasks) · ${proc.ownerName}`,
                     badge: run.status,
                     color: stroke,
                   };
