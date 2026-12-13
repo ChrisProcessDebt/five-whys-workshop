@@ -80,6 +80,7 @@ export function CompanyHub({
   const [inviteName, setInviteName] = useState("");
   const [inviteOpen, setInviteOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [showCompletedMyTasks, setShowCompletedMyTasks] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
   const [collapsedTrees, setCollapsedTrees] = useState<Record<string, boolean>>(
     {}
@@ -505,6 +506,70 @@ export function CompanyHub({
     });
   }
 
+  // Group identical tasks across active runs so there are zero duplicates in My Tasks
+  // and recurring tasks can be batched together across runs (e.g., Dec 14 + Dec 21)!
+  const groupedMyTasks = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        title: string;
+        tool: string;
+        processName: string;
+        earliestDue: string;
+        instances: typeof myOwnedTasks;
+      }
+    >();
+
+    for (const item of myOwnedTasks) {
+      const key = `${item.process.id}_${item.streamId}_${item.taskId}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.instances.push(item);
+        if (item.dueDate < existing.earliestDue) {
+          existing.earliestDue = item.dueDate;
+        }
+      } else {
+        map.set(key, {
+          key,
+          title: item.title,
+          tool: item.tool,
+          processName: item.process.name,
+          earliestDue: item.dueDate,
+          instances: [item],
+        });
+      }
+    }
+
+    const groups = Array.from(map.values()).map((g) => ({
+      ...g,
+      instances: [...g.instances].sort((a, b) =>
+        a.run.launchDate.localeCompare(b.run.launchDate)
+      ),
+      openInstances: g.instances.filter((i) => !i.completed),
+      allCompleted: g.instances.every((i) => i.completed),
+    }));
+
+    return {
+      openGroups: groups
+        .filter((g) => !g.allCompleted)
+        .sort((a, b) => a.earliestDue.localeCompare(b.earliestDue)),
+      completedGroups: groups
+        .filter((g) => g.allCompleted)
+        .sort((a, b) => a.earliestDue.localeCompare(b.earliestDue)),
+    };
+  }, [myOwnedTasks]);
+
+  async function handleBatchCompleteGroup(
+    instances: typeof myOwnedTasks
+  ) {
+    const openOnes = instances.filter((i) => !i.completed);
+    const targets = openOnes.length > 0 ? openOnes : instances;
+    for (const item of targets) {
+      await handleToggleHubTask(item);
+    }
+  }
+
   const activeRun = runs.find((r) => r.id === selectedRunId) ?? null;
   const activeRunProcess = activeRun
     ? processes.find((p) => p.id === activeRun.processId) ?? null
@@ -740,61 +805,138 @@ export function CompanyHub({
         />
       )}
 
-      {/* My Tasks Panel (Tasks Only I Own across Active Runs) */}
-      {myOwnedTasks.length > 0 && (
+      {/* My Tasks Panel (Grouped Across Runs — Zero Duplicates, Batchable) */}
+      {(groupedMyTasks.openGroups.length > 0 ||
+        groupedMyTasks.completedGroups.length > 0) && (
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="mb-2.5 flex items-center justify-between">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
-              My Tasks ({myOwnedTasks.filter((t) => !t.completed).length} open ·{" "}
-              {userDisplayName})
+              My Tasks ({groupedMyTasks.openGroups.length} unique ·{" "}
+              {myOwnedTasks.filter((t) => !t.completed).length} open across runs
+              · {userDisplayName})
             </h2>
-          </div>
-          <ul className="divide-y divide-slate-100">
-            {myOwnedTasks.map((item) => (
-              <li
-                key={`${item.run.id}_${item.streamId}_${item.taskId}`}
-                className="flex flex-wrap items-center justify-between gap-2 py-2"
+            {groupedMyTasks.completedGroups.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowCompletedMyTasks((prev) => !prev)}
+                className="text-[11px] font-semibold text-slate-400 hover:text-slate-600"
               >
-                <button
-                  type="button"
-                  onClick={() => void handleToggleHubTask(item)}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left hover:opacity-80"
+                {showCompletedMyTasks ? "Hide" : "Show"} Completed (
+                {groupedMyTasks.completedGroups.length})
+              </button>
+            )}
+          </div>
+
+          {groupedMyTasks.openGroups.length === 0 ? (
+            <p className="py-2 text-xs text-emerald-700">
+              ✓ All of your open tasks across active runs are complete.
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {groupedMyTasks.openGroups.map((group) => (
+                <li
+                  key={group.key}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5"
                 >
-                  {item.completed ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                  ) : (
-                    <Circle className="h-4 w-4 shrink-0 text-slate-300" />
-                  )}
-                  <span
-                    className={`truncate text-xs font-semibold ${
-                      item.completed
-                        ? "text-slate-400 line-through"
-                        : "text-slate-800"
-                    }`}
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleBatchCompleteGroup(group.instances)
+                      }
+                      title="Complete this task across all open runs"
+                      className="shrink-0 text-slate-300 transition hover:text-emerald-600"
+                    >
+                      <Circle className="h-4 w-4" />
+                    </button>
+                    <div className="min-w-0">
+                      <span className="block truncate text-xs font-semibold text-slate-800">
+                        {group.title}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {group.processName} · Next due{" "}
+                        {formatShortDate(group.earliestDue)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {group.tool && (
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
+                        {group.tool}
+                      </span>
+                    )}
+                    {group.instances.map((inst) => (
+                      <div
+                        key={inst.run.id}
+                        className={`inline-flex items-center overflow-hidden rounded-lg border text-[11px] font-semibold ${
+                          inst.completed
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : "border-sky-200 bg-sky-50 text-sky-800"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleHubTask(inst)}
+                          title={`Toggle completion for ${formatShortDate(inst.run.launchDate)} run`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5"
+                        >
+                          {inst.completed ? (
+                            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                          ) : (
+                            <Circle className="h-3 w-3 text-sky-500" />
+                          )}
+                          {formatShortDate(inst.run.launchDate)}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRunId(inst.run.id)}
+                          title={`Open ${formatShortDate(inst.run.launchDate)} run`}
+                          className="border-l border-current/15 px-1.5 py-0.5 hover:bg-black/5"
+                        >
+                          →
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {showCompletedMyTasks && groupedMyTasks.completedGroups.length > 0 && (
+            <div className="mt-3 border-t border-slate-100 pt-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Completed ({groupedMyTasks.completedGroups.length})
+              </span>
+              <ul className="mt-1 divide-y divide-slate-100">
+                {groupedMyTasks.completedGroups.map((group) => (
+                  <li
+                    key={group.key}
+                    className="flex flex-wrap items-center justify-between gap-2 py-1.5 opacity-70"
                   >
-                    {item.title}
-                  </span>
-                </button>
-                <div className="flex shrink-0 items-center gap-2 text-[11px]">
-                  {item.tool && (
-                    <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
-                      {item.tool}
+                    <span className="flex min-w-0 items-center gap-2 text-xs text-slate-500 line-through">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      <span className="truncate">{group.title}</span>
                     </span>
-                  )}
-                  <span className="font-mono font-semibold text-slate-500">
-                    Due {formatShortDate(item.dueDate)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedRunId(item.run.id)}
-                    className="rounded-lg bg-sky-50 px-2 py-0.5 font-semibold text-sky-700 hover:bg-sky-100"
-                  >
-                    {formatShortDate(item.run.launchDate)} Run →
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {group.instances.map((inst) => (
+                        <button
+                          key={inst.run.id}
+                          type="button"
+                          onClick={() => void handleToggleHubTask(inst)}
+                          title="Click to uncheck"
+                          className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                        >
+                          ✓ {formatShortDate(inst.run.launchDate)}
+                        </button>
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
