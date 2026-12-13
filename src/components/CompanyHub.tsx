@@ -39,6 +39,7 @@ import type {
 import { addDaysISO, formatShortDate, todayISO } from "../utils/dates";
 import { createPodcastDeliveryTemplate } from "../utils/podcastTemplate";
 import { getNextScheduledDates } from "../utils/schedule";
+import { CompanyOverviewGraphSvg } from "./CompanyOverviewGraphSvg";
 import { ProcessBuilderModal } from "./ProcessBuilderModal";
 import { ProcessRunView } from "./ProcessRunView";
 
@@ -534,6 +535,18 @@ export function CompanyHub({
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
           {info}
         </div>
+      )}
+
+      {/* High-Level Company Process Overview Diagram */}
+      {company && processRunTrees.length > 0 && (
+        <CompanyOverviewGraphSvg
+          companyName={company.name}
+          trees={processRunTrees}
+          onSelectRun={(runId) => setSelectedRunId(runId)}
+          onStartUpcoming={(proc, launchDate) =>
+            void handleStartUpcomingEarly(proc, launchDate)
+          }
+        />
       )}
 
       {/* Main Grid: Existing Processes (Blueprints) + Live Runs */}
