@@ -74,19 +74,38 @@ export function ProcessRunView({
       const prereqDone =
         !prereq || run.streamStates[prereq.id]?.status === "Completed";
       for (const task of stream.tasks) {
-        const key = (task.tool || stream.tool || "General / No Tool").trim();
-        const list = groups.get(key) ?? [];
-        list.push({
-          streamId: stream.id,
-          streamName: stream.name,
-          taskId: task.id,
-          title: task.title,
-          ownerName: task.ownerName || stream.ownerName,
-          dayOffset: task.dayOffset,
-          completed: Boolean(run.streamStates[stream.id]?.tasks[task.id]?.completed),
-          prereqDone,
-        });
-        groups.set(key, list);
+        const rawTools =
+          task.tools && task.tools.length > 0
+            ? task.tools
+            : task.tool
+              ? task.tool
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              : stream.tools && stream.tools.length > 0
+                ? stream.tools
+                : stream.tool
+                  ? stream.tool
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                  : ["General / No Tool"];
+        for (const key of rawTools) {
+          const list = groups.get(key) ?? [];
+          list.push({
+            streamId: stream.id,
+            streamName: stream.name,
+            taskId: task.id,
+            title: task.title,
+            ownerName: task.ownerName || stream.ownerName,
+            dayOffset: task.dayOffset,
+            completed: Boolean(
+              run.streamStates[stream.id]?.tasks[task.id]?.completed
+            ),
+            prereqDone,
+          });
+          groups.set(key, list);
+        }
       }
     }
     return Array.from(groups.entries()).sort((a, b) =>

@@ -52,6 +52,7 @@ export interface ProcessTaskTemplate {
   ownerName: string;
   ownerNames?: string[];
   tool: string;
+  tools?: string[];
   dayOffset: number; // relative to Launch Day (T0), e.g., -5, 0, +1, +7
   requiresApproval: boolean;
   approverName?: string | null;
@@ -64,6 +65,7 @@ export interface ProcessStreamTemplate {
   ownerName: string;
   ownerNames?: string[];
   tool: string;
+  tools?: string[];
   dayOffset: number; // target completion day relative to Launch Day (T0)
   dependsOnStreamId: string | null;
   requiresApproval: boolean;

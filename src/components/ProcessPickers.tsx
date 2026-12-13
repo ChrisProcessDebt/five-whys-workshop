@@ -327,14 +327,14 @@ export function OwnerPicker({
 
 interface ToolPickerProps {
   company: CompanyDoc;
-  value: string;
-  onChange: (tool: string) => void;
+  selectedTools: string[];
+  onChange: (tools: string[]) => void;
   onAddTool: (toolName: string) => Promise<string>;
 }
 
 export function ToolPicker({
   company,
-  value,
+  selectedTools,
   onChange,
   onAddTool,
 }: ToolPickerProps) {
@@ -355,21 +355,33 @@ export function ToolPicker({
     return () => document.removeEventListener("mousedown", onDocClick);
   }, []);
 
-  const tools = company.tools?.length ? company.tools : DEFAULT_COMPANY_TOOLS;
+  const catalog = company.tools?.length ? company.tools : DEFAULT_COMPANY_TOOLS;
+
+  function toggleTool(tool: string) {
+    if (selectedTools.includes(tool)) {
+      onChange(selectedTools.filter((t) => t !== tool));
+    } else {
+      onChange([...selectedTools, tool]);
+    }
+  }
 
   async function handleAdd() {
     if (!newTool.trim()) return;
     setSaving(true);
     try {
       const saved = await onAddTool(newTool.trim());
-      onChange(saved);
+      if (!selectedTools.includes(saved)) {
+        onChange([...selectedTools, saved]);
+      }
       setNewTool("");
       setAdding(false);
-      setOpen(false);
     } finally {
       setSaving(false);
     }
   }
+
+  const label =
+    selectedTools.length > 0 ? selectedTools.join(", ") : "Tool(s) (optional)";
 
   return (
     <div ref={ref} className="relative w-full">
@@ -378,8 +390,12 @@ export function ToolPicker({
         onClick={() => setOpen((prev) => !prev)}
         className="flex w-full items-center justify-between gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-left text-xs text-slate-900 hover:bg-slate-50"
       >
-        <span className={`truncate ${!value ? "text-slate-400" : "font-medium"}`}>
-          {value || "Tool (optional)"}
+        <span
+          className={`truncate ${
+            selectedTools.length === 0 ? "text-slate-400" : "font-medium"
+          }`}
+        >
+          {label}
         </span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
       </button>
@@ -387,26 +403,22 @@ export function ToolPicker({
       {open && (
         <div className="absolute left-0 z-50 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
           <div className="max-h-44 space-y-0.5 overflow-y-auto">
-            <button
-              type="button"
-              onClick={() => {
-                onChange("");
-                setOpen(false);
-              }}
-              className="w-full rounded-md px-2 py-1 text-left text-[11px] text-slate-400 hover:bg-slate-50"
-            >
-              None (no tool)
-            </button>
-            {tools.map((t) => {
-              const active = t === value;
+            {selectedTools.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="w-full rounded-md px-2 py-1 text-left text-[11px] text-slate-400 hover:bg-slate-50"
+              >
+                Clear selected tools
+              </button>
+            )}
+            {catalog.map((t) => {
+              const active = selectedTools.includes(t);
               return (
                 <button
                   key={t}
                   type="button"
-                  onClick={() => {
-                    onChange(t);
-                    setOpen(false);
-                  }}
+                  onClick={() => toggleTool(t)}
                   className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs ${
                     active
                       ? "bg-indigo-50 font-semibold text-indigo-900"

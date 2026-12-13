@@ -46,6 +46,15 @@ function splitOwners(ownerName: string, ownerNames?: string[]): string[] {
     .filter(Boolean);
 }
 
+function splitTools(tool: string, tools?: string[]): string[] {
+  if (tools && tools.length > 0) return tools;
+  if (!tool.trim()) return [];
+  return tool
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 function createEmptyStream(ownerName: string): ProcessStreamTemplate {
   return {
     id: generateId("stream"),
@@ -126,7 +135,7 @@ export function ProcessBuilderModal({
   function addTask(
     streamId: string,
     streamOwners: string[],
-    streamTool: string,
+    streamTools: string[],
     offset: number
   ) {
     const newTask: ProcessTaskTemplate = {
@@ -134,7 +143,8 @@ export function ProcessBuilderModal({
       title: "",
       ownerName: streamOwners.join(", "),
       ownerNames: streamOwners,
-      tool: streamTool,
+      tool: streamTools.join(", "),
+      tools: streamTools,
       dayOffset: offset,
       requiresApproval: false,
       approverName: null,
@@ -436,10 +446,7 @@ export function ProcessBuilderModal({
                   stream.ownerName,
                   stream.ownerNames
                 );
-                const hasDependents = streams.some(
-                  (other) => other.dependsOnStreamId === stream.id
-                );
-                const needsApproval = stream.requiresApproval || hasDependents;
+                const streamTools = splitTools(stream.tool, stream.tools);
 
                 return (
                   <div
@@ -484,12 +491,17 @@ export function ProcessBuilderModal({
 
                       <div className="sm:col-span-3">
                         <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
-                          Tool / Software (Optional)
+                          Tool(s) / Software (Multi-Select)
                         </label>
                         <ToolPicker
                           company={company}
-                          value={stream.tool}
-                          onChange={(tool) => updateStream(stream.id, { tool })}
+                          selectedTools={streamTools}
+                          onChange={(tools) =>
+                            updateStream(stream.id, {
+                              tools,
+                              tool: tools.join(", "),
+                            })
+                          }
                           onAddTool={onAddTool}
                         />
                       </div>
@@ -570,7 +582,7 @@ export function ProcessBuilderModal({
                         Requires Approval
                       </label>
 
-                      {needsApproval && (
+                      {stream.requiresApproval && (
                         <div className="flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50/70 px-2 py-1">
                           <ShieldCheck className="h-3.5 w-3.5 text-purple-700" />
                           <span className="text-[11px] font-semibold text-purple-800">
@@ -639,9 +651,15 @@ export function ProcessBuilderModal({
                             <div className="sm:col-span-2">
                               <ToolPicker
                                 company={company}
-                                value={task.tool}
-                                onChange={(tool) =>
-                                  updateTask(stream.id, task.id, { tool })
+                                selectedTools={splitTools(
+                                  task.tool,
+                                  task.tools
+                                )}
+                                onChange={(tools) =>
+                                  updateTask(stream.id, task.id, {
+                                    tools,
+                                    tool: tools.join(", "),
+                                  })
                                 }
                                 onAddTool={onAddTool}
                               />
@@ -673,7 +691,7 @@ export function ProcessBuilderModal({
                           addTask(
                             stream.id,
                             streamOwners,
-                            stream.tool,
+                            streamTools,
                             stream.dayOffset
                           )
                         }
