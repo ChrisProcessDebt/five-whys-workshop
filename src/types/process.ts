@@ -8,10 +8,12 @@ export type StreamRunStatus =
   | "Completed";
 
 export interface CompanyMember {
+  id?: string;
   email: string;
   displayName: string;
-  role: "owner" | "member" | "collaborator";
+  role: "owner" | "member" | "collaborator" | "placeholder";
   domain: string;
+  status?: "active" | "placeholder";
 }
 
 export interface CompanyDoc {
@@ -22,15 +24,18 @@ export interface CompanyDoc {
   createdAt: string;
   memberEmails: string[];
   members: CompanyMember[];
+  tools?: string[];
 }
 
 export interface ProcessTaskTemplate {
   id: string;
   title: string;
   ownerName: string;
+  ownerNames?: string[];
   tool: string;
   dayOffset: number; // relative to Launch Day (T0), e.g., -5, 0, +1, +7
   requiresApproval: boolean;
+  approverName?: string | null;
 }
 
 export interface ProcessStreamTemplate {
@@ -38,10 +43,12 @@ export interface ProcessStreamTemplate {
   name: string;
   color: StreamColor;
   ownerName: string;
+  ownerNames?: string[];
   tool: string;
   dayOffset: number; // target completion day relative to Launch Day (T0)
   dependsOnStreamId: string | null;
   requiresApproval: boolean;
+  approverName?: string | null;
   tasks: ProcessTaskTemplate[];
 }
 

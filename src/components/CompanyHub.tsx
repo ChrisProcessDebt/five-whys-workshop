@@ -13,6 +13,8 @@ import {
   Wrench,
 } from "lucide-react";
 import {
+  addCompanyPerson,
+  addCompanyTool,
   inviteCollaborator,
   launchProcessRun,
   saveProcessDoc,
@@ -115,6 +117,21 @@ export function CompanyHub({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleAddPersonInline(params: {
+    displayName: string;
+    email?: string;
+    asCollaborator: boolean;
+  }): Promise<string> {
+    if (!company) return params.displayName;
+    const member = await addCompanyPerson(company, params);
+    return member.displayName;
+  }
+
+  async function handleAddToolInline(toolName: string): Promise<string> {
+    if (!company) return toolName;
+    return addCompanyTool(company, toolName);
   }
 
   async function handleInviteCollaborator(e: FormEvent) {
@@ -278,18 +295,44 @@ export function CompanyHub({
               </h3>
             </div>
             <div className="mt-2.5 flex flex-wrap gap-2">
-              {company.members.map((m) => (
-                <span
-                  key={m.email}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700"
-                >
-                  <strong>{m.displayName}</strong>
-                  <span className="text-slate-400">{m.email}</span>
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-500">
-                    {m.role}
+              {company.members.map((m) => {
+                const isPlaceholder =
+                  m.status === "placeholder" || m.role === "placeholder";
+                return (
+                  <span
+                    key={m.id ?? `${m.displayName}_${m.email}`}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                      isPlaceholder
+                        ? "border-amber-200 bg-amber-50 text-amber-900"
+                        : "border-slate-200 bg-white text-slate-700"
+                    }`}
+                  >
+                    <strong>{m.displayName}</strong>
+                    {m.email && <span className="text-slate-400">{m.email}</span>}
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                        isPlaceholder
+                          ? "bg-amber-200/70 text-amber-900"
+                          : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {isPlaceholder ? "Placeholder" : m.role}
+                    </span>
+                    {isPlaceholder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInviteName(m.displayName);
+                          setInviteEmail("");
+                        }}
+                        className="text-[10px] font-bold text-sky-700 underline"
+                      >
+                        Invite
+                      </button>
+                    )}
                   </span>
-                </span>
-              ))}
+                );
+              })}
             </div>
 
             <form
@@ -502,10 +545,13 @@ export function CompanyHub({
       </div>
 
       {/* Modal: Process Blueprint Builder */}
-      {builderOpen && (
+      {builderOpen && company && (
         <ProcessBuilderModal
+          company={company}
           initialProcess={editingProcess}
           defaultOwnerName={userDisplayName}
+          onAddPerson={handleAddPersonInline}
+          onAddTool={handleAddToolInline}
           onSave={(proc) => saveProcessDoc(activeCompanyId, proc)}
           onClose={() => {
             setBuilderOpen(false);

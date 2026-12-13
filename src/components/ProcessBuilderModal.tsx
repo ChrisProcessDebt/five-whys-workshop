@@ -1,22 +1,41 @@
 import { useState, type FormEvent } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import { Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import type {
+  CompanyDoc,
   ProcessDoc,
   ProcessStatus,
   ProcessStreamTemplate,
   ProcessTaskTemplate,
-  StreamColor,
 } from "../types/process";
 import { generateId } from "../utils/dates";
+import {
+  ColorSwatchPicker,
+  OwnerPicker,
+  ToolPicker,
+} from "./ProcessPickers";
 
 interface ProcessBuilderModalProps {
+  company: CompanyDoc;
   initialProcess: ProcessDoc | null;
   defaultOwnerName: string;
+  onAddPerson: (params: {
+    displayName: string;
+    email?: string;
+    asCollaborator: boolean;
+  }) => Promise<string>;
+  onAddTool: (toolName: string) => Promise<string>;
   onSave: (process: ProcessDoc) => Promise<void>;
   onClose: () => void;
 }
 
-const COLORS: StreamColor[] = ["sky", "indigo", "teal", "amber", "emerald"];
+function splitOwners(ownerName: string, ownerNames?: string[]): string[] {
+  if (ownerNames && ownerNames.length > 0) return ownerNames;
+  if (!ownerName.trim()) return [];
+  return ownerName
+    .split(/,|&/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 function createEmptyStream(ownerName: string): ProcessStreamTemplate {
   return {
@@ -24,26 +43,33 @@ function createEmptyStream(ownerName: string): ProcessStreamTemplate {
     name: "New Workstream",
     color: "sky",
     ownerName,
+    ownerNames: ownerName ? [ownerName] : [],
     tool: "",
     dayOffset: 0,
     dependsOnStreamId: null,
     requiresApproval: false,
+    approverName: null,
     tasks: [
       {
         id: generateId("task"),
         title: "First deliverable task",
         ownerName,
+        ownerNames: ownerName ? [ownerName] : [],
         tool: "",
         dayOffset: 0,
         requiresApproval: false,
+        approverName: null,
       },
     ],
   };
 }
 
 export function ProcessBuilderModal({
+  company,
   initialProcess,
   defaultOwnerName,
+  onAddPerson,
+  onAddTool,
   onSave,
   onClose,
 }: ProcessBuilderModalProps) {
@@ -86,14 +112,21 @@ export function ProcessBuilderModal({
     );
   }
 
-  function addTask(streamId: string, streamOwner: string, streamTool: string, offset: number) {
+  function addTask(
+    streamId: string,
+    streamOwners: string[],
+    streamTool: string,
+    offset: number
+  ) {
     const newTask: ProcessTaskTemplate = {
       id: generateId("task"),
       title: "",
-      ownerName: streamOwner,
+      ownerName: streamOwners.join(", "),
+      ownerNames: streamOwners,
       tool: streamTool,
       dayOffset: offset,
       requiresApproval: false,
+      approverName: null,
     };
     setStreams((prev) =>
       prev.map((s) =>
@@ -166,7 +199,7 @@ export function ProcessBuilderModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
       <form
         onSubmit={handleSubmit}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl bg-white shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-5xl flex-col rounded-2xl bg-white shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div>
@@ -176,8 +209,9 @@ export function ProcessBuilderModal({
                 : "Create Existing Process Blueprint"}
             </h2>
             <p className="text-xs text-slate-500">
-              Define repeatable steps, parallel workstreams, tools, day offsets
-              relative to Launch Day (T0), and dependencies.
+              Assign owners (or add placeholders/collaborators inline), pick
+              tools from your company catalog, set day offsets (T±), and choose
+              named approvers.
             </p>
           </div>
           <button
@@ -190,8 +224,8 @@ export function ProcessBuilderModal({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-5">
               <label className="mb-1 block text-xs font-semibold text-slate-600">
                 Process Name
               </label>
@@ -201,48 +235,46 @@ export function ProcessBuilderModal({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g., Podcast Delivery Process"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Owner
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={ownerName}
-                  onChange={(e) => setOwnerName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Cadence
-                </label>
-                <input
-                  type="text"
-                  value={cadence}
-                  onChange={(e) => setCadence(e.target.value)}
-                  placeholder="Weekly"
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Status
-                </label>
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as ProcessStatus)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
-                >
-                  <option value="Active">Active</option>
-                  <option value="Draft">Draft</option>
-                  <option value="Needs Improvement">Needs Improvement</option>
-                </select>
-              </div>
+            <div className="sm:col-span-3">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Process Owner
+              </label>
+              <OwnerPicker
+                company={company}
+                currentUserName={defaultOwnerName}
+                selectedNames={ownerName ? [ownerName] : []}
+                onChange={(names) => setOwnerName(names[0] ?? defaultOwnerName)}
+                onAddPerson={onAddPerson}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Cadence
+              </label>
+              <input
+                type="text"
+                value={cadence}
+                onChange={(e) => setCadence(e.target.value)}
+                placeholder="Weekly"
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Status
+              </label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as ProcessStatus)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              >
+                <option value="Active">Active</option>
+                <option value="Draft">Draft</option>
+                <option value="Needs Improvement">Needs Improvement</option>
+              </select>
             </div>
           </div>
 
@@ -281,217 +313,261 @@ export function ProcessBuilderModal({
             </div>
 
             <div className="space-y-4">
-              {streams.map((stream, sIdx) => (
-                <div
-                  key={stream.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-4"
-                >
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                    <div className="sm:col-span-4">
-                      <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
-                        Stream #{sIdx + 1} Name
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={stream.name}
-                        onChange={(e) =>
-                          updateStream(stream.id, { name: e.target.value })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
-                        Owner
-                      </label>
-                      <input
-                        type="text"
-                        value={stream.ownerName}
-                        onChange={(e) =>
-                          updateStream(stream.id, { ownerName: e.target.value })
-                        }
-                        placeholder="Enrique"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
-                        Tool / Channel
-                      </label>
-                      <input
-                        type="text"
-                        value={stream.tool}
-                        onChange={(e) =>
-                          updateStream(stream.id, { tool: e.target.value })
-                        }
-                        placeholder="rss.com"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
-                        Target Day (T±)
-                      </label>
-                      <input
-                        type="number"
-                        value={stream.dayOffset}
-                        onChange={(e) =>
-                          updateStream(stream.id, {
-                            dayOffset: Number(e.target.value) || 0,
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div className="flex items-end justify-between gap-1 sm:col-span-2">
-                      <select
-                        value={stream.color}
-                        onChange={(e) =>
-                          updateStream(stream.id, {
-                            color: e.target.value as StreamColor,
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                      >
-                        {COLORS.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                      {streams.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeStream(stream.id)}
-                          className="rounded-lg p-1.5 text-red-500 hover:bg-red-50"
-                          title="Remove stream"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
+              {streams.map((stream, sIdx) => {
+                const streamOwners = splitOwners(
+                  stream.ownerName,
+                  stream.ownerNames
+                );
+                const hasDependents = streams.some(
+                  (other) => other.dependsOnStreamId === stream.id
+                );
+                const needsApproval = stream.requiresApproval || hasDependents;
 
-                  <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-slate-500">
-                        Depends On:
-                      </span>
-                      <select
-                        value={stream.dependsOnStreamId ?? ""}
-                        onChange={(e) =>
-                          updateStream(stream.id, {
-                            dependsOnStreamId: e.target.value || null,
-                          })
-                        }
-                        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                      >
-                        <option value="">None (Starts Immediately)</option>
-                        {streams
-                          .filter((other) => other.id !== stream.id)
-                          .map((other) => (
-                            <option key={other.id} value={other.id}>
-                              {other.name}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={stream.requiresApproval}
-                        onChange={(e) =>
-                          updateStream(stream.id, {
-                            requiresApproval: e.target.checked,
-                          })
-                        }
-                        className="rounded border-slate-300 text-purple-600"
-                      />
-                      Requires Approval before completion
-                    </label>
-                  </div>
-
-                  {/* Individual Tasks inside this Workstream */}
-                  <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">
-                    {stream.tasks.map((task) => (
-                      <div
-                        key={task.id}
-                        className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-12"
-                      >
+                return (
+                  <div
+                    key={stream.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+                  >
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                      <div className="sm:col-span-3">
+                        <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
+                          Stream #{sIdx + 1} Name
+                        </label>
                         <input
                           type="text"
                           required
-                          value={task.title}
+                          value={stream.name}
                           onChange={(e) =>
-                            updateTask(stream.id, task.id, {
-                              title: e.target.value,
+                            updateStream(stream.id, { name: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
+                          Owner(s) (Multi-Select)
+                        </label>
+                        <OwnerPicker
+                          company={company}
+                          currentUserName={defaultOwnerName}
+                          selectedNames={streamOwners}
+                          multi
+                          placeholder="Select owner(s)..."
+                          onChange={(names) =>
+                            updateStream(stream.id, {
+                              ownerNames: names,
+                              ownerName: names.join(", "),
                             })
                           }
-                          placeholder="Individual task step..."
-                          className="rounded border border-slate-200 px-2 py-1 text-xs sm:col-span-5"
+                          onAddPerson={onAddPerson}
                         />
-                        <input
-                          type="text"
-                          value={task.ownerName}
-                          onChange={(e) =>
-                            updateTask(stream.id, task.id, {
-                              ownerName: e.target.value,
-                            })
-                          }
-                          placeholder="Owner"
-                          className="rounded border border-slate-200 px-2 py-1 text-xs sm:col-span-2"
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
+                          Tool / Software (Optional)
+                        </label>
+                        <ToolPicker
+                          company={company}
+                          value={stream.tool}
+                          onChange={(tool) => updateStream(stream.id, { tool })}
+                          onAddTool={onAddTool}
                         />
-                        <input
-                          type="text"
-                          value={task.tool}
-                          onChange={(e) =>
-                            updateTask(stream.id, task.id, {
-                              tool: e.target.value,
-                            })
-                          }
-                          placeholder="Tool"
-                          className="rounded border border-slate-200 px-2 py-1 text-xs sm:col-span-2"
-                        />
+                      </div>
+
+                      <div className="sm:col-span-1">
+                        <label className="mb-0.5 block text-[11px] font-semibold text-slate-500">
+                          Day (T±)
+                        </label>
                         <input
                           type="number"
-                          value={task.dayOffset}
+                          value={stream.dayOffset}
                           onChange={(e) =>
-                            updateTask(stream.id, task.id, {
+                            updateStream(stream.id, {
                               dayOffset: Number(e.target.value) || 0,
                             })
                           }
-                          title="Day offset relative to Launch Day (T0)"
-                          className="rounded border border-slate-200 px-2 py-1 text-xs sm:col-span-2"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
                         />
-                        <button
-                          type="button"
-                          onClick={() => removeTask(stream.id, task.id)}
-                          className="flex items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600 sm:col-span-1"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
                       </div>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        addTask(
-                          stream.id,
-                          stream.ownerName,
-                          stream.tool,
-                          stream.dayOffset
-                        )
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add Task to {stream.name}
-                    </button>
+
+                      <div className="flex items-end justify-end gap-1.5 sm:col-span-2">
+                        <ColorSwatchPicker
+                          value={stream.color}
+                          onChange={(color) =>
+                            updateStream(stream.id, { color })
+                          }
+                        />
+                        {streams.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeStream(stream.id)}
+                            className="rounded-lg p-1.5 text-red-500 hover:bg-red-50"
+                            title="Remove stream"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Dependencies + Approval + Named Approver Row */}
+                    <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          Depends On:
+                        </span>
+                        <select
+                          value={stream.dependsOnStreamId ?? ""}
+                          onChange={(e) =>
+                            updateStream(stream.id, {
+                              dependsOnStreamId: e.target.value || null,
+                            })
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                        >
+                          <option value="">None (Starts Immediately)</option>
+                          {streams
+                            .filter((other) => other.id !== stream.id)
+                            .map((other) => (
+                              <option key={other.id} value={other.id}>
+                                {other.name}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={stream.requiresApproval}
+                          onChange={(e) =>
+                            updateStream(stream.id, {
+                              requiresApproval: e.target.checked,
+                            })
+                          }
+                          className="rounded border-slate-300 text-purple-600"
+                        />
+                        Requires Approval
+                      </label>
+
+                      {needsApproval && (
+                        <div className="flex items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50/70 px-2 py-1">
+                          <ShieldCheck className="h-3.5 w-3.5 text-purple-700" />
+                          <span className="text-[11px] font-semibold text-purple-800">
+                            Approver:
+                          </span>
+                          <div className="w-40">
+                            <OwnerPicker
+                              company={company}
+                              currentUserName={defaultOwnerName}
+                              selectedNames={
+                                stream.approverName ? [stream.approverName] : []
+                              }
+                              placeholder="Pick approver..."
+                              onChange={(names) =>
+                                updateStream(stream.id, {
+                                  approverName: names[0] ?? null,
+                                })
+                              }
+                              onAddPerson={onAddPerson}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Individual Tasks inside this Workstream */}
+                    <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">
+                      {stream.tasks.map((task) => {
+                        const taskOwners = splitOwners(
+                          task.ownerName,
+                          task.ownerNames
+                        );
+                        return (
+                          <div
+                            key={task.id}
+                            className="grid grid-cols-1 items-center gap-2 rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-12"
+                          >
+                            <input
+                              type="text"
+                              required
+                              value={task.title}
+                              onChange={(e) =>
+                                updateTask(stream.id, task.id, {
+                                  title: e.target.value,
+                                })
+                              }
+                              placeholder="Individual task step..."
+                              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:col-span-5"
+                            />
+                            <div className="sm:col-span-3">
+                              <OwnerPicker
+                                company={company}
+                                currentUserName={defaultOwnerName}
+                                selectedNames={taskOwners}
+                                multi
+                                placeholder="Owner(s)..."
+                                onChange={(names) =>
+                                  updateTask(stream.id, task.id, {
+                                    ownerNames: names,
+                                    ownerName: names.join(", "),
+                                  })
+                                }
+                                onAddPerson={onAddPerson}
+                              />
+                            </div>
+                            <div className="sm:col-span-2">
+                              <ToolPicker
+                                company={company}
+                                value={task.tool}
+                                onChange={(tool) =>
+                                  updateTask(stream.id, task.id, { tool })
+                                }
+                                onAddTool={onAddTool}
+                              />
+                            </div>
+                            <input
+                              type="number"
+                              value={task.dayOffset}
+                              onChange={(e) =>
+                                updateTask(stream.id, task.id, {
+                                  dayOffset: Number(e.target.value) || 0,
+                                })
+                              }
+                              title="Day offset relative to Launch Day (T0)"
+                              className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs sm:col-span-1"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => removeTask(stream.id, task.id)}
+                              className="flex items-center justify-center rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 sm:col-span-1"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          addTask(
+                            stream.id,
+                            streamOwners,
+                            stream.tool,
+                            stream.dayOffset
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Task to {stream.name}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

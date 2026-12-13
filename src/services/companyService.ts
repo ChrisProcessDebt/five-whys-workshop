@@ -207,28 +207,121 @@ export function subscribeCompanyWorkspace(
   };
 }
 
+export const DEFAULT_COMPANY_TOOLS = [
+  "rss.com",
+  "postiz.com",
+  "Blog CMS",
+  "Recording Studio",
+  "Shared Drive",
+  "Audio Editor",
+  "Video Editor",
+  "Apple & Spotify",
+  "TikTok & YouTube",
+];
+
+export async function addCompanyPerson(
+  company: CompanyDoc,
+  params: {
+    displayName: string;
+    email?: string;
+    asCollaborator: boolean;
+  }
+): Promise<CompanyMember> {
+  const cleanName = params.displayName.trim();
+  if (!cleanName) {
+    throw new Error("Please enter a person's name.");
+  }
+  const cleanEmail = (params.email ?? "").trim().toLowerCase();
+  if (params.asCollaborator && (!cleanEmail || !cleanEmail.includes("@"))) {
+    throw new Error("A valid email is required to invite a collaborator.");
+  }
+
+  const existingByName = company.members.find(
+    (m) => m.displayName.toLowerCase() === cleanName.toLowerCase()
+  );
+
+  // If upgrading an existing placeholder to a collaborator with email
+  if (existingByName && params.asCollaborator && cleanEmail) {
+    const collabDomain = extractDomain(cleanEmail);
+    const upgraded: CompanyMember = {
+      ...existingByName,
+      email: cleanEmail,
+      role: collabDomain === company.domain ? "member" : "collaborator",
+      domain: collabDomain,
+      status: "active",
+    };
+    const nextMembers = company.members.map((m) =>
+      m.displayName.toLowerCase() === cleanName.toLowerCase() ? upgraded : m
+    );
+    const nextEmails = company.memberEmails.includes(cleanEmail)
+      ? company.memberEmails
+      : [...company.memberEmails, cleanEmail];
+    await updateDoc(doc(db, "companies", company.id), {
+      memberEmails: nextEmails,
+      members: nextMembers,
+    });
+    return upgraded;
+  }
+
+  if (existingByName) {
+    return existingByName;
+  }
+
+  const collabDomain = cleanEmail ? extractDomain(cleanEmail) : "";
+  const newMember: CompanyMember = {
+    id: generateId("mem"),
+    displayName: cleanName,
+    email: cleanEmail,
+    role: params.asCollaborator
+      ? collabDomain === company.domain
+        ? "member"
+        : "collaborator"
+      : "placeholder",
+    domain: collabDomain,
+    status: params.asCollaborator ? "active" : "placeholder",
+  };
+
+  const nextEmails =
+    params.asCollaborator &&
+    cleanEmail &&
+    !company.memberEmails.includes(cleanEmail)
+      ? [...company.memberEmails, cleanEmail]
+      : company.memberEmails;
+
+  await updateDoc(doc(db, "companies", company.id), {
+    memberEmails: nextEmails,
+    members: [...company.members, newMember],
+  });
+  return newMember;
+}
+
+export async function addCompanyTool(
+  company: CompanyDoc,
+  toolName: string
+): Promise<string> {
+  const clean = toolName.trim();
+  if (!clean) throw new Error("Tool name cannot be empty.");
+  const current = company.tools?.length ? company.tools : DEFAULT_COMPANY_TOOLS;
+  if (current.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+    return (
+      current.find((t) => t.toLowerCase() === clean.toLowerCase()) ?? clean
+    );
+  }
+  await updateDoc(doc(db, "companies", company.id), {
+    tools: [...current, clean],
+  });
+  return clean;
+}
+
 export async function inviteCollaborator(
   company: CompanyDoc,
   email: string,
   displayName: string
 ): Promise<void> {
-  const cleanEmail = email.trim().toLowerCase();
-  if (!cleanEmail || !cleanEmail.includes("@")) {
-    throw new Error("Please enter a valid email address.");
-  }
-  if (company.memberEmails.includes(cleanEmail)) {
-    throw new Error(`${cleanEmail} is already in ${company.name}.`);
-  }
-  const collabDomain = extractDomain(cleanEmail);
-  const newMember: CompanyMember = {
-    email: cleanEmail,
-    displayName: displayName.trim() || cleanEmail.split("@")[0],
-    role: collabDomain === company.domain ? "member" : "collaborator",
-    domain: collabDomain,
-  };
-  await updateDoc(doc(db, "companies", company.id), {
-    memberEmails: [...company.memberEmails, cleanEmail],
-    members: [...company.members, newMember],
+  await addCompanyPerson(company, {
+    displayName: displayName.trim() || email.trim().split("@")[0],
+    email,
+    asCollaborator: true,
   });
 }
 

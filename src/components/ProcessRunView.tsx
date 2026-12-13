@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
   Circle,
+  Layers,
   Link2,
   ShieldCheck,
   Wrench,
@@ -50,6 +51,48 @@ export function ProcessRunView({
   onLaunchWorkshop,
 }: ProcessRunViewProps) {
   const [selectedStreamId, setSelectedStreamId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"streams" | "by-tool">("streams");
+
+  const tasksByTool = useMemo(() => {
+    const groups = new Map<
+      string,
+      Array<{
+        streamId: string;
+        streamName: string;
+        taskId: string;
+        title: string;
+        ownerName: string;
+        dayOffset: number;
+        completed: boolean;
+        prereqDone: boolean;
+      }>
+    >();
+    for (const stream of process.streams) {
+      const prereq = stream.dependsOnStreamId
+        ? process.streams.find((s) => s.id === stream.dependsOnStreamId)
+        : null;
+      const prereqDone =
+        !prereq || run.streamStates[prereq.id]?.status === "Completed";
+      for (const task of stream.tasks) {
+        const key = (task.tool || stream.tool || "General / No Tool").trim();
+        const list = groups.get(key) ?? [];
+        list.push({
+          streamId: stream.id,
+          streamName: stream.name,
+          taskId: task.id,
+          title: task.title,
+          ownerName: task.ownerName || stream.ownerName,
+          dayOffset: task.dayOffset,
+          completed: Boolean(run.streamStates[stream.id]?.tasks[task.id]?.completed),
+          prereqDone,
+        });
+        groups.set(key, list);
+      }
+    }
+    return Array.from(groups.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0])
+    );
+  }, [process.streams, run.streamStates]);
   function recomputeRun(nextStates: Record<string, StreamRunState>): ProcessRunDoc {
     // Unlock downstream streams whose prerequisite is now Completed
     const resolved: Record<string, StreamRunState> = { ...nextStates };
@@ -212,7 +255,100 @@ export function ProcessRunView({
         onToggleTask={(sId, tId) => void toggleTask(sId, tId)}
       />
 
-      {/* Workstream Cards with Individual Roll-Up Tasks */}
+      {/* View Switcher: By Workstream vs Batched by Tool */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+          {viewMode === "streams"
+            ? "Workstreams & Individual Roll-Up Tasks"
+            : "Tasks Batched by Tool / Software"}
+        </h3>
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setViewMode("streams")}
+            className={`inline-flex items-center gap-1 rounded-md px-3 py-1 transition ${
+              viewMode === "streams"
+                ? "bg-slate-900 text-white"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            By Workstream
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("by-tool")}
+            className={`inline-flex items-center gap-1 rounded-md px-3 py-1 transition ${
+              viewMode === "by-tool"
+                ? "bg-indigo-600 text-white"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            Batch by Tool
+          </button>
+        </div>
+      </div>
+
+      {viewMode === "by-tool" ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {tasksByTool.map(([toolName, items]) => {
+            const doneCount = items.filter((i) => i.completed).length;
+            return (
+              <div
+                key={toolName}
+                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <h4 className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                    <Wrench className="h-4 w-4 text-indigo-600" />
+                    {toolName}
+                  </h4>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
+                    {doneCount}/{items.length} done
+                  </span>
+                </div>
+                <ul className="mt-2.5 space-y-2">
+                  {items.map((item) => (
+                    <li key={`${item.streamId}_${item.taskId}`}>
+                      <button
+                        type="button"
+                        disabled={!item.prereqDone}
+                        onClick={() => void toggleTask(item.streamId, item.taskId)}
+                        className="flex w-full items-start gap-2.5 rounded-lg p-1.5 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {item.completed ? (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                        ) : (
+                          <Circle className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <span
+                            className={`block text-xs font-medium ${
+                              item.completed
+                                ? "text-slate-400 line-through"
+                                : "text-slate-800"
+                            }`}
+                          >
+                            {item.title}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-slate-400">
+                            {item.streamName} · {item.ownerName} ·{" "}
+                            {formatShortDate(
+                              addDaysISO(run.launchDate, item.dayOffset)
+                            )}
+                          </span>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+      /* Workstream Cards with Individual Roll-Up Tasks */
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {process.streams.map((stream) => {
           const state: StreamRunState = run.streamStates[stream.id] ?? {
@@ -282,7 +418,11 @@ export function ProcessRunView({
                 <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700">
                   <ShieldCheck className="h-3 w-3" />
                   Approval Required
-                  {hasDependents ? " (Downstream Dependency)" : " (Policy)"}
+                  {stream.approverName
+                    ? ` · Approver: ${stream.approverName}`
+                    : hasDependents
+                      ? " (Downstream Dependency)"
+                      : " (Policy)"}
                 </div>
               )}
 
@@ -348,6 +488,7 @@ export function ProcessRunView({
           );
         })}
       </div>
+      )}
     </div>
   );
 }
