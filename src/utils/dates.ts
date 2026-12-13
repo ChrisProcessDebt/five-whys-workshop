@@ -68,6 +68,10 @@ export function buildSmsCheckInMessage(params: {
   theme: string;
   trackTitle: string;
   targetDate: string;
+  approvalRequired?: boolean;
 }): string {
-  return `Hi ${params.ownerName}, quick check-in on your ${params.theme} track: '${params.trackTitle}' (Target: ${formatShortDate(params.targetDate)}). How is it going? Reply: 1 (On track), 2 (Running into friction), 3 (Permanently blocked - rule this out), or 4 (Finished - ready for sign-off) + a quick note.`;
+  const doneLabel = params.approvalRequired
+    ? "4 (Finished - request approval)"
+    : "4 (Finished - adopt into process)";
+  return `Hi ${params.ownerName}, quick check-in on your ${params.theme} track: '${params.trackTitle}' (Target: ${formatShortDate(params.targetDate)}). How is it going? Reply: 1 (On track), 2 (Running into friction), 3 (Permanently blocked - rule this out), or ${doneLabel} + a quick note.`;
 }

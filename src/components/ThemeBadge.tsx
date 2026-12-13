@@ -51,9 +51,9 @@ export function StatusBadge({ status }: { status: TrackStatus }) {
       classes: "bg-sky-50 text-sky-700 border-sky-200",
       label: "Active",
     },
-    "Awaiting Sign-Off": {
+    "Awaiting Approval": {
       classes: "bg-purple-100 text-purple-800 border-purple-300",
-      label: "Awaiting Sign-Off",
+      label: "Awaiting Approval",
     },
     Adopted: {
       classes: "bg-emerald-100 text-emerald-800 border-emerald-300",

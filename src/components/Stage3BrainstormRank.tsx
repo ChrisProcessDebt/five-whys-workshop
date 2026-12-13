@@ -141,7 +141,9 @@ export function Stage3BrainstormRank({
         nextCheckInDate: "",
         driftScore: 40,
         laneDirection: idx % 2 === 0 ? 1 : -1,
-        signOffRequest: null,
+        requiresApproval: item.theme === "Boundary",
+        dependsOnTrackId: null,
+        approvalRequest: null,
         lessonLearnedNote: null,
         checkIns: [],
       }));
@@ -453,6 +455,23 @@ export function Stage3BrainstormRank({
                       <p className="mt-1 text-xs text-slate-600">
                         {track.expectedImpact}
                       </p>
+                      {isFacilitator && (
+                        <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                            <input
+                              type="checkbox"
+                              checked={track.requiresApproval}
+                              onChange={(e) =>
+                                void updateTrackDoc(workspace.id, track.id, {
+                                  requiresApproval: e.target.checked,
+                                })
+                              }
+                              className="rounded border-slate-300 text-purple-600"
+                            />
+                            Requires Approval
+                          </label>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex shrink-0 flex-col items-end gap-1">

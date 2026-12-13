@@ -327,7 +327,7 @@ export async function scoreCheckInSentiment(
     try {
       const prompt = `Score the momentum/sentiment of this business work-track progress check-in from -1.0 (severe friction or blocked) to +1.0 (strong positive momentum or completed).
 Track: "${trackTitle}"
-Reply Code: ${replyCode} (1=On track, 2=Friction, 3=Permanently blocked, 4=Finished/Ready for sign-off)
+Reply Code: ${replyCode} (1=On track, 2=Friction, 3=Permanently blocked, 4=Finished/Ready for approval or adoption)
 Note: "${replyText}"`;
 
       const response = await ai.models.generateContent({

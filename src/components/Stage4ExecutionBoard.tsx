@@ -5,10 +5,12 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Download,
+  Link2,
   Lock,
   MessageSquare,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   UserPlus,
   XCircle,
@@ -16,24 +18,30 @@ import {
 import {
   advanceCalendarDays,
   claimTrackAtomic,
+  completeTrackAutonomous,
   createTracksBatch,
   logTrackProgressCheckIn,
   markTrackRuledOut,
-  requestTrackSignOff,
-  reviewTrackSignOff,
+  reopenAdoptedTrack,
+  requestTrackApproval,
+  reviewTrackApproval,
+  updateTrackDoc,
   updateWorkspaceDoc,
 } from "../services/dataService";
 import {
   generatePivotTracks,
   scoreCheckInSentiment,
 } from "../services/geminiService";
-import type {
-  CheckInCadence,
-  CoreProblemStatus,
-  ParticipantDoc,
-  SmsQueueJob,
-  TrackDoc,
-  WorkspaceDoc,
+import {
+  getBlockingPrerequisite,
+  getTrackApprovalStatus,
+  wouldCreateCycle,
+  type CheckInCadence,
+  type CoreProblemStatus,
+  type ParticipantDoc,
+  type SmsQueueJob,
+  type TrackDoc,
+  type WorkspaceDoc,
 } from "../types/v5";
 import { addDaysISO, formatShortDate } from "../utils/dates";
 import {
@@ -75,8 +83,8 @@ export function Stage4ExecutionBoard({
   const [checkInCode, setCheckInCode] = useState<"1" | "2">("1");
   const [checkInNote, setCheckInNote] = useState("");
 
-  const [signOffTrack, setSignOffTrack] = useState<TrackDoc | null>(null);
-  const [signOffNote, setSignOffNote] = useState("");
+  const [finishTrack, setFinishTrack] = useState<TrackDoc | null>(null);
+  const [finishNote, setFinishNote] = useState("");
 
   const [ruleOutTrack, setRuleOutTrack] = useState<TrackDoc | null>(null);
   const [lessonNote, setLessonNote] = useState("");
@@ -97,8 +105,8 @@ export function Stage4ExecutionBoard({
       (a, b) =>
         b.bordaScore - a.bordaScore || b.firstPlaceVotes - a.firstPlaceVotes
     );
-  const awaitingSignOffTracks = tracks.filter(
-    (t) => t.status === "Awaiting Sign-Off"
+  const awaitingApprovalTracks = tracks.filter(
+    (t) => t.status === "Awaiting Approval"
   );
   const activeTracks = tracks.filter((t) => t.status === "Active");
   const completedOrBlocked = tracks.filter(
@@ -160,12 +168,15 @@ export function Stage4ExecutionBoard({
       await logTrackProgressCheckIn({
         workspaceId: workspace.id,
         track: checkInTrack,
+        allTracks: tracks,
         date: workspace.simulatedToday,
         replyCode: checkInCode,
         note: checkInNote,
         sentimentScore: sentiment.sentimentScore,
       });
-      setInfo(`Progress Check-In logged on ${formatShortDate(workspace.simulatedToday)}.`);
+      setInfo(
+        `Progress Check-In logged on ${formatShortDate(workspace.simulatedToday)}.`
+      );
       setCheckInTrack(null);
       setCheckInNote("");
     } catch (err) {
@@ -175,25 +186,38 @@ export function Stage4ExecutionBoard({
     }
   }
 
-  async function handleSubmitSignOff(e: FormEvent) {
+  async function handleSubmitFinish(e: FormEvent) {
     e.preventDefault();
-    if (!signOffTrack) return;
+    if (!finishTrack) return;
     setBusy(true);
     setError(null);
     try {
-      await requestTrackSignOff({
-        workspaceId: workspace.id,
-        track: signOffTrack,
-        date: workspace.simulatedToday,
-        note: signOffNote,
-      });
-      setInfo(
-        `"${signOffTrack.title}" is now Awaiting Sign-Off. Owner remains at 1/1 capacity until an independent peer or Facilitator reviews.`
-      );
-      setSignOffTrack(null);
-      setSignOffNote("");
+      const approval = getTrackApprovalStatus(finishTrack, tracks);
+      if (approval.required) {
+        await requestTrackApproval({
+          workspaceId: workspace.id,
+          track: finishTrack,
+          date: workspace.simulatedToday,
+          note: finishNote,
+        });
+        setInfo(
+          `"${finishTrack.title}" is now Awaiting Approval (${approval.reasons.join(" · ")}). Owner stays at 1/1 capacity until an independent approver reviews.`
+        );
+      } else {
+        await completeTrackAutonomous({
+          workspaceId: workspace.id,
+          track: finishTrack,
+          date: workspace.simulatedToday,
+          note: finishNote,
+        });
+        setInfo(
+          `"${finishTrack.title}" completed autonomously and Adopted into Process! Owner capacity is now 0/1.`
+        );
+      }
+      setFinishTrack(null);
+      setFinishNote("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-off request failed.");
+      setError(err instanceof Error ? err.message : "Completion failed.");
     } finally {
       setBusy(false);
     }
@@ -230,7 +254,7 @@ export function Stage4ExecutionBoard({
     setBusy(true);
     setError(null);
     try {
-      await reviewTrackSignOff({
+      await reviewTrackApproval({
         workspaceId: workspace.id,
         track,
         reviewer: currentParticipant,
@@ -240,11 +264,29 @@ export function Stage4ExecutionBoard({
       });
       setInfo(
         decision === "approve"
-          ? `"${track.title}" Verified & Adopted into Process! ${track.ownerName}'s capacity is now 0/1. Facilitator: update Core Business Problem status if resolved.`
+          ? `"${track.title}" Approved & Adopted into Process! ${track.ownerName}'s capacity is now 0/1 (and any dependent tracks are now unlocked).`
           : `"${track.title}" sent back for adjustments (owner remains at 1/1 capacity).`
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Review failed.");
+      setError(err instanceof Error ? err.message : "Approval failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReopen(track: TrackDoc) {
+    setBusy(true);
+    setError(null);
+    try {
+      await reopenAdoptedTrack({
+        workspaceId: workspace.id,
+        track,
+        reopenedBy: currentParticipant,
+        date: workspace.simulatedToday,
+      });
+      setInfo(`"${track.title}" reopened as Active for follow-up.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reopen track.");
     } finally {
       setBusy(false);
     }
@@ -280,12 +322,16 @@ export function Stage4ExecutionBoard({
         nextCheckInDate: "",
         driftScore: 40,
         laneDirection: idx % 2 === 0 ? 1 : -1,
-        signOffRequest: null,
+        requiresApproval: false,
+        dependsOnTrackId: null,
+        approvalRequest: null,
         lessonLearnedNote: null,
         checkIns: [],
       }));
       await createTracksBatch(workspace.id, pivotTracks);
-      setInfo("Gemini generated 3 fresh Pivot Tracks based on your Lessons Learned.");
+      setInfo(
+        "Gemini generated 3 fresh Pivot Tracks based on your Lessons Learned."
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Pivot generation failed.");
     } finally {
@@ -320,6 +366,10 @@ export function Stage4ExecutionBoard({
       setBusy(false);
     }
   }
+
+  const finishApprovalStatus = finishTrack
+    ? getTrackApprovalStatus(finishTrack, tracks)
+    : null;
 
   return (
     <div className="space-y-5">
@@ -448,23 +498,25 @@ export function Stage4ExecutionBoard({
 
       {/* Main Execution Columns */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Sign-Off Review Gate + Active Tracks */}
+        {/* Left: Approval Review Gate + Active Tracks */}
         <div className="space-y-5 lg:col-span-7">
-          {/* Awaiting Sign-Off Gate */}
-          {awaitingSignOffTracks.length > 0 && (
+          {/* Awaiting Approval Gate */}
+          {awaitingApprovalTracks.length > 0 && (
             <section className="rounded-2xl border border-purple-200 bg-purple-50/40 p-4">
               <h3 className="flex items-center gap-2 text-sm font-bold text-purple-900">
                 <ClipboardCheck className="h-4 w-4 text-purple-700" />
-                Sign-Off Review Gate ({awaitingSignOffTracks.length})
+                Approval Review Gate ({awaitingApprovalTracks.length})
               </h3>
               <p className="mt-0.5 text-xs text-purple-700">
-                Independent Reviewer Rule: Any team member except the track
-                owner (or Facilitator) can verify and adopt into process.
+                Required only for tracks with downstream dependencies or
+                explicitly flagged for Approval. Any independent peer or
+                Facilitator can approve.
               </p>
 
               <div className="mt-3 space-y-3">
-                {awaitingSignOffTracks.map((track) => {
+                {awaitingApprovalTracks.map((track) => {
                   const isOwner = track.ownerId === currentParticipant.id;
+                  const approvalInfo = getTrackApprovalStatus(track, tracks);
                   return (
                     <div
                       key={track.id}
@@ -482,9 +534,16 @@ export function Stage4ExecutionBoard({
                       <h4 className="mt-2 text-sm font-bold text-slate-900">
                         {track.title}
                       </h4>
-                      {track.signOffRequest?.note && (
-                        <p className="mt-1 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                          <strong>Owner Note:</strong> {track.signOffRequest.note}
+                      {approvalInfo.reasons.length > 0 && (
+                        <p className="mt-1 text-[11px] font-semibold text-purple-700">
+                          Why Approval is required:{" "}
+                          {approvalInfo.reasons.join(" · ")}
+                        </p>
+                      )}
+                      {track.approvalRequest?.note && (
+                        <p className="mt-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                          <strong>Owner Note:</strong>{" "}
+                          {track.approvalRequest.note}
                         </p>
                       )}
 
@@ -493,7 +552,7 @@ export function Stage4ExecutionBoard({
                           <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
                           Self-approval is disabled for track owners. Switch
                           roles in the SMS Simulator or wait for an independent
-                          peer/Facilitator to verify.
+                          peer/Facilitator to approve.
                         </div>
                       ) : (
                         <div className="mt-3 space-y-2">
@@ -505,7 +564,7 @@ export function Stage4ExecutionBoard({
                                 [track.id]: val,
                               }))
                             }
-                            placeholder="Add verification note or feedback for adjustments..."
+                            placeholder="Add approval note or feedback for adjustments..."
                           />
                           <div className="flex flex-wrap gap-2">
                             <button
@@ -517,7 +576,7 @@ export function Stage4ExecutionBoard({
                               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              Verify &amp; Adopt into Process
+                              Approve &amp; Adopt into Process
                             </button>
                             <button
                               type="button"
@@ -559,6 +618,8 @@ export function Stage4ExecutionBoard({
                       workspace.simulatedToday > track.targetDate);
                   const canAct =
                     track.ownerId === currentParticipant.id || isFacilitator;
+                  const approvalInfo = getTrackApprovalStatus(track, tracks);
+
                   return (
                     <div
                       key={track.id}
@@ -572,6 +633,19 @@ export function Stage4ExecutionBoard({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <ThemeBadge theme={track.theme} />
+                          {approvalInfo.required ? (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-800"
+                              title={approvalInfo.reasons.join(" · ")}
+                            >
+                              <ShieldCheck className="h-3 w-3" />
+                              Approval Required
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                              Autonomous
+                            </span>
+                          )}
                           {isDrifting && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
                               <AlertTriangle className="h-3 w-3" />
@@ -591,6 +665,27 @@ export function Stage4ExecutionBoard({
                         <strong>Outcome:</strong> {track.measurableOutcome}
                       </p>
 
+                      {isFacilitator && (
+                        <div
+                          className="mt-2 flex items-center gap-3 text-[11px] text-slate-600"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                            <input
+                              type="checkbox"
+                              checked={track.requiresApproval}
+                              onChange={(e) =>
+                                void updateTrackDoc(workspace.id, track.id, {
+                                  requiresApproval: e.target.checked,
+                                })
+                              }
+                              className="rounded border-slate-300 text-purple-600"
+                            />
+                            Require Approval
+                          </label>
+                        </div>
+                      )}
+
                       {canAct && (
                         <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
                           <button
@@ -607,11 +702,17 @@ export function Stage4ExecutionBoard({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSignOffTrack(track);
+                              setFinishTrack(track);
                             }}
-                            className="rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-purple-700"
+                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white ${
+                              approvalInfo.required
+                                ? "bg-purple-600 hover:bg-purple-700"
+                                : "bg-emerald-600 hover:bg-emerald-700"
+                            }`}
                           >
-                            Request Sign-Off
+                            {approvalInfo.required
+                              ? "Request Approval"
+                              : "Mark Completed & Adopt"}
                           </button>
                           <button
                             type="button"
@@ -650,16 +751,31 @@ export function Stage4ExecutionBoard({
                         <ThemeBadge theme={track.theme} />
                         <StatusBadge status={track.status} />
                       </div>
-                      <span className="text-xs text-slate-500">
-                        {track.ownerName}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-slate-500">
+                          {track.ownerName}
+                        </span>
+                        {isFacilitator && track.status === "Adopted" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleReopen(track);
+                            }}
+                            className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                          >
+                            Reopen
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="mt-1.5 text-sm font-bold text-slate-900">
                       {track.title}
                     </p>
                     {track.lessonLearnedNote && (
                       <p className="mt-1 text-xs text-red-700">
-                        <strong>Lesson Learned:</strong> {track.lessonLearnedNote}
+                        <strong>Lesson Learned:</strong>{" "}
+                        {track.lessonLearnedNote}
                       </p>
                     )}
                   </div>
@@ -669,7 +785,7 @@ export function Stage4ExecutionBoard({
           )}
         </div>
 
-        {/* Right: Prioritized Track Queue (Top-Down Claiming + AI Pivot Generator) */}
+        {/* Right: Prioritized Track Queue (Top-Down Claiming + Dependencies + AI Pivot Generator) */}
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:col-span-5">
           <div className="flex items-center justify-between">
             <div>
@@ -711,11 +827,16 @@ export function Stage4ExecutionBoard({
             <div className="mt-4 space-y-3">
               {queuedTracks.map((track, idx) => {
                 const isTop = idx === 0;
+                const blockingPrereq = getBlockingPrerequisite(track, tracks);
+                const approvalInfo = getTrackApprovalStatus(track, tracks);
+                const blockedForClaim =
+                  blockingPrereq !== null && !isFacilitator;
+
                 return (
                   <div
                     key={track.id}
                     className={`rounded-xl border p-4 ${
-                      isTop
+                      isTop && !blockingPrereq
                         ? "border-sky-400 bg-sky-50/40 ring-1 ring-sky-200"
                         : "border-slate-200 bg-white"
                     }`}
@@ -732,6 +853,16 @@ export function Stage4ExecutionBoard({
                           {isTop ? "#1 NEXT UP" : `Queue #${idx + 1}`}
                         </span>
                         <ThemeBadge theme={track.theme} />
+                        {approvalInfo.required ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700">
+                            <ShieldCheck className="h-3 w-3" />
+                            Approval
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                            Autonomous
+                          </span>
+                        )}
                       </div>
                       <span className="font-mono text-xs font-bold text-slate-700">
                         {track.bordaScore} pts
@@ -745,13 +876,67 @@ export function Stage4ExecutionBoard({
                       {track.expectedImpact}
                     </p>
 
+                    {blockingPrereq && (
+                      <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+                        <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <span>
+                          Waiting on prerequisite:{" "}
+                          <strong>{blockingPrereq.title}</strong> (
+                          {blockingPrereq.status})
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Facilitator Approval & Dependency Controls */}
+                    {isFacilitator && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                        <label className="inline-flex cursor-pointer items-center gap-1 font-medium">
+                          <input
+                            type="checkbox"
+                            checked={track.requiresApproval}
+                            onChange={(e) =>
+                              void updateTrackDoc(workspace.id, track.id, {
+                                requiresApproval: e.target.checked,
+                              })
+                            }
+                            className="rounded border-slate-300 text-purple-600"
+                          />
+                          Requires Approval
+                        </label>
+
+                        <select
+                          aria-label="Prerequisite Dependency"
+                          value={track.dependsOnTrackId ?? ""}
+                          onChange={(e) =>
+                            void updateTrackDoc(workspace.id, track.id, {
+                              dependsOnTrackId: e.target.value || null,
+                            })
+                          }
+                          className="max-w-[200px] rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px]"
+                        >
+                          <option value="">No Prerequisite</option>
+                          {tracks
+                            .filter(
+                              (other) =>
+                                other.id !== track.id &&
+                                !wouldCreateCycle(track.id, other.id, tracks)
+                            )
+                            .map((other) => (
+                              <option key={other.id} value={other.id}>
+                                Depends on: {other.title.slice(0, 32)}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    )}
+
                     <div className="mt-3">
                       <button
                         type="button"
-                        disabled={atCapacity || busy}
+                        disabled={atCapacity || blockedForClaim || busy}
                         onClick={() => openClaimModal(track)}
                         className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                          atCapacity
+                          atCapacity || blockedForClaim
                             ? "cursor-not-allowed bg-slate-100 text-slate-400"
                             : isTop
                               ? "bg-slate-900 text-white hover:bg-slate-800"
@@ -762,6 +947,16 @@ export function Stage4ExecutionBoard({
                           <>
                             <Lock className="h-3.5 w-3.5" />
                             At Capacity (1/1) — Finish Current Track First
+                          </>
+                        ) : blockedForClaim ? (
+                          <>
+                            <Link2 className="h-3.5 w-3.5" />
+                            Locked Until Prerequisite Is Adopted
+                          </>
+                        ) : blockingPrereq && isFacilitator ? (
+                          <>
+                            <UserPlus className="h-3.5 w-3.5" />
+                            Facilitator Override: Claim Track Early
                           </>
                         ) : (
                           <>
@@ -792,8 +987,8 @@ export function Stage4ExecutionBoard({
                 Take Ownership: {claimingTrack.title}
               </h3>
               <p className="text-xs text-slate-500">
-                Start Date: {formatShortDate(workspace.simulatedToday)} ·
-                Locks your capacity to 1/1 until Adopted or Ruled Out.
+                Start Date: {formatShortDate(workspace.simulatedToday)} · Locks
+                your capacity to 1/1 until Adopted or Ruled Out.
               </p>
             </div>
 
@@ -936,33 +1131,35 @@ export function Stage4ExecutionBoard({
         </div>
       )}
 
-      {/* Modal: Request Sign-Off */}
-      {signOffTrack && (
+      {/* Modal: Finish Track (Routes to Request Approval OR Autonomous Adoption) */}
+      {finishTrack && finishApprovalStatus && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <form
-            onSubmit={handleSubmitSignOff}
+            onSubmit={handleSubmitFinish}
             className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
           >
             <h3 className="text-base font-bold text-slate-900">
-              Request Sign-Off Review: {signOffTrack.title}
+              {finishApprovalStatus.required
+                ? `Request Approval: ${finishTrack.title}`
+                : `Complete & Adopt: ${finishTrack.title}`}
             </h3>
             <p className="text-xs text-slate-500">
-              Your track will curve back to the Core Business Problem trunk in
-              dashed purple. You stay locked at 1/1 capacity until a peer or
-              Facilitator verifies it.
+              {finishApprovalStatus.required
+                ? `Approval is required (${finishApprovalStatus.reasons.join(" · ")}). Your track will curve back in dashed purple and stay at 1/1 capacity until an independent approver reviews.`
+                : "This track is autonomous (no dependencies or approval gate). Submitting will adopt it directly into process (Emerald Green) and free your capacity to 0/1."}
             </p>
             <VoiceInput
               multiline
               rows={3}
               required
-              value={signOffNote}
-              onChange={setSignOffNote}
+              value={finishNote}
+              onChange={setFinishNote}
               placeholder="Summarize evidence that the measurable outcome was achieved..."
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setSignOffTrack(null)}
+                onClick={() => setFinishTrack(null)}
                 className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
               >
                 Cancel
@@ -970,9 +1167,17 @@ export function Stage4ExecutionBoard({
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded-xl bg-purple-600 px-4 py-2 text-xs font-bold text-white hover:bg-purple-700"
+                className={`rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50 ${
+                  finishApprovalStatus.required
+                    ? "bg-purple-600 hover:bg-purple-700"
+                    : "bg-emerald-600 hover:bg-emerald-700"
+                }`}
               >
-                {busy ? "Submitting..." : "Submit for Sign-Off"}
+                {busy
+                  ? "Saving..."
+                  : finishApprovalStatus.required
+                    ? "Submit for Approval"
+                    : "Complete & Adopt into Process"}
               </button>
             </div>
           </form>

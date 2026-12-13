@@ -13,11 +13,12 @@ import {
   logTrackProgressCheckIn,
 } from "../services/dataService";
 import { scoreCheckInSentiment } from "../services/geminiService";
-import type {
-  ParticipantDoc,
-  SmsQueueJob,
-  TrackDoc,
-  WorkspaceDoc,
+import {
+  getTrackApprovalStatus,
+  type ParticipantDoc,
+  type SmsQueueJob,
+  type TrackDoc,
+  type WorkspaceDoc,
 } from "../types/v5";
 import { buildSmsCheckInMessage, formatShortDate } from "../utils/dates";
 import {
@@ -105,16 +106,25 @@ export function SmsSimulatorDrawer({
         note,
         code
       );
-      await logTrackProgressCheckIn({
+      const outcome = await logTrackProgressCheckIn({
         workspaceId: workspace.id,
         track: targetTrack,
+        allTracks: tracks,
         date: workspace.simulatedToday,
         replyCode: code,
         note,
         sentimentScore: sentiment.sentimentScore,
       });
+      const outcomeMsg =
+        outcome === "adopted"
+          ? "Adopted autonomously (no approval required) — capacity restored to 0/1."
+          : outcome === "approval-requested"
+            ? "Routed to Awaiting Approval (approval required)."
+            : outcome === "ruled-out"
+              ? "Marked Ruled Out — capacity restored to 0/1."
+              : `Gemini sentiment ${sentiment.sentimentScore.toFixed(2)}.`;
       setToast(
-        `Inbound SMS processed for ${targetTrack.ownerName} (Code ${code}, Gemini sentiment ${sentiment.sentimentScore.toFixed(2)}).`
+        `Inbound SMS processed for ${targetTrack.ownerName} (Code ${code}): ${outcomeMsg}`
       );
       setReplyText("");
     } catch (err) {
@@ -181,11 +191,11 @@ export function SmsSimulatorDrawer({
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
             <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700">
               <UserCheck className="h-3.5 w-3.5 text-indigo-600" />
-              Role Switcher (Test Sign-Off &amp; Capacity)
+              Role Switcher (Test Approval &amp; Capacity)
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Switch perspectives to verify self-approval is disabled for track
-              owners while peers/Facilitator can Verify &amp; Adopt.
+              Switch perspectives to verify self-approval is disabled on
+              approval-gated tracks while peers/Facilitator can Approve &amp; Adopt.
             </p>
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {participants.map((p) => {
@@ -250,6 +260,10 @@ export function SmsSimulatorDrawer({
                       theme: targetTrack.theme,
                       trackTitle: targetTrack.title,
                       targetDate: targetTrack.targetDate,
+                      approvalRequired: getTrackApprovalStatus(
+                        targetTrack,
+                        tracks
+                      ).required,
                     })}
                   </div>
                 )}
@@ -259,7 +273,7 @@ export function SmsSimulatorDrawer({
                     { code: "1", label: "1 On Track" },
                     { code: "2", label: "2 Friction" },
                     { code: "3", label: "3 Blocked" },
-                    { code: "4", label: "4 Ready for Sign-Off" },
+                    { code: "4", label: "4 Finished" },
                   ].map((preset) => (
                     <button
                       key={preset.code}
@@ -272,7 +286,7 @@ export function SmsSimulatorDrawer({
                               ? "2 Running into vendor format friction, need help"
                               : preset.code === "3"
                                 ? "3 Permanently blocked by legacy tool cost — rule this out"
-                                : "4 Finished and verified locally, ready for sign-off"
+                                : "4 Finished and verified outcome, ready to adopt"
                         )
                       }
                       className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"

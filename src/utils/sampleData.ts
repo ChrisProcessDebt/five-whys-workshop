@@ -25,7 +25,7 @@ export function createSampleWorkshopData(): SampleDataset {
     phoneNumber: "+15552340101",
     pin: "1111",
     role: "facilitator",
-    activeTrackId: "trk_signoff",
+    activeTrackId: "trk_approval",
   };
   const pBob: ParticipantDoc = {
     id: "p_bob",
@@ -186,12 +186,9 @@ export function createSampleWorkshopData(): SampleDataset {
     nextCheckInDate: addDaysISO(startDate, 10),
     driftScore: 10,
     laneDirection: 1,
-    signOffRequest: {
-      requestedAt: addDaysISO(startDate, 8),
-      note: "Checklist is live in order intake; 100% of orders over 3 days had complete specs.",
-      reviewedBy: "Alice",
-      reviewNote: "Verified with warehouse lead — adopting as standard process.",
-    },
+    requiresApproval: false,
+    dependsOnTrackId: null,
+    approvalRequest: null,
     lessonLearnedNote: null,
     checkIns: [
       {
@@ -220,19 +217,11 @@ export function createSampleWorkshopData(): SampleDataset {
       },
       {
         id: "ci_a4",
-        date: addDaysISO(startDate, 8),
-        type: "sign-off-request",
-        sentimentScore: 0.95,
-        driftScoreAfter: 14,
-        note: "Ready for peer/leader sign-off review.",
-      },
-      {
-        id: "ci_a5",
         date: addDaysISO(startDate, 9),
         type: "adopted",
         sentimentScore: 1.0,
         driftScoreAfter: 10,
-        note: "Adopted into standard operating process (Verified by Alice).",
+        note: "Completed autonomously by Charlie and Adopted into Process (no approval gate needed).",
       },
     ],
   };
@@ -257,7 +246,9 @@ export function createSampleWorkshopData(): SampleDataset {
     nextCheckInDate: addDaysISO(startDate, 11), // Overdue vs day 14
     driftScore: 84,
     laneDirection: -1,
-    signOffRequest: null,
+    requiresApproval: false,
+    dependsOnTrackId: null,
+    approvalRequest: null,
     lessonLearnedNote: null,
     checkIns: [
       {
@@ -315,7 +306,9 @@ export function createSampleWorkshopData(): SampleDataset {
     nextCheckInDate: addDaysISO(startDate, 9),
     driftScore: 68,
     laneDirection: -1,
-    signOffRequest: null,
+    requiresApproval: true,
+    dependsOnTrackId: null,
+    approvalRequest: null,
     lessonLearnedNote:
       "Legacy ERP vendor charges $18k for custom lock hooks and takes 6 months. We should use a human-enforced 2 PM cutoff rule instead of software lockouts.",
     checkIns: [
@@ -346,9 +339,10 @@ export function createSampleWorkshopData(): SampleDataset {
     ],
   };
 
-  // 4. Awaiting Sign-Off (Dashed Purple/Gold) — Alice finished & waiting for independent reviewer
-  const trackSignOff: TrackDoc = {
-    id: "trk_signoff",
+  // 4. Awaiting Approval (Dashed Purple/Gold) — Alice finished & waiting for independent approver
+  // Requires approval both by policy (customer SLA) AND because Queued Track #1 depends on it.
+  const trackApproval: TrackDoc = {
+    id: "trk_approval",
     theme: "Boundary",
     title: "2 PM Spec-Freeze SLA & Next-Day Rush Rule",
     expectedImpact:
@@ -356,7 +350,7 @@ export function createSampleWorkshopData(): SampleDataset {
     rankings: { p_alice: 3, p_bob: 4, p_charlie: 4, p_dana: 4 },
     bordaScore: 13,
     firstPlaceVotes: 0,
-    status: "Awaiting Sign-Off",
+    status: "Awaiting Approval",
     ownerId: "p_alice",
     ownerName: "Alice",
     startDate: addDaysISO(startDate, 5),
@@ -367,9 +361,11 @@ export function createSampleWorkshopData(): SampleDataset {
     nextCheckInDate: addDaysISO(startDate, 17),
     driftScore: 16,
     laneDirection: 1,
-    signOffRequest: {
+    requiresApproval: true,
+    dependsOnTrackId: null,
+    approvalRequest: {
       requestedAt: simulatedToday,
-      note: "Posted the 2 PM cutoff policy on the fulfillment board and updated sales quote email templates. Ready for an independent peer review.",
+      note: "Posted the 2 PM cutoff policy on the fulfillment board and updated sales quote email templates. Ready for independent approval.",
     },
     lessonLearnedNote: null,
     checkIns: [
@@ -400,15 +396,16 @@ export function createSampleWorkshopData(): SampleDataset {
       {
         id: "ci_s4",
         date: simulatedToday,
-        type: "sign-off-request",
+        type: "approval-request",
         sentimentScore: 0.9,
         driftScoreAfter: 16,
-        note: "Submitted for Sign-Off Review (Alice stays at 1/1 capacity until verified).",
+        note: "Submitted for Approval Review (Alice stays at 1/1 capacity until approved).",
       },
     ],
   };
 
   // 5 & 6. Two Queued Tracks ranked by Borda Score
+  // Track #1 depends on Alice's 2 PM Spec-Freeze SLA being adopted first!
   const trackQueued1: TrackDoc = {
     id: "trk_queued_1",
     theme: "Scale",
@@ -428,7 +425,9 @@ export function createSampleWorkshopData(): SampleDataset {
     nextCheckInDate: "",
     driftScore: 40,
     laneDirection: 1,
-    signOffRequest: null,
+    requiresApproval: false,
+    dependsOnTrackId: "trk_approval",
+    approvalRequest: null,
     lessonLearnedNote: null,
     checkIns: [],
   };
@@ -452,7 +451,9 @@ export function createSampleWorkshopData(): SampleDataset {
     nextCheckInDate: "",
     driftScore: 40,
     laneDirection: -1,
-    signOffRequest: null,
+    requiresApproval: false,
+    dependsOnTrackId: null,
+    approvalRequest: null,
     lessonLearnedNote: null,
     checkIns: [],
   };
@@ -475,25 +476,27 @@ export function createSampleWorkshopData(): SampleDataset {
         theme: trackDrifting.theme,
         trackTitle: trackDrifting.title,
         targetDate: trackDrifting.targetDate,
+        approvalRequired: false,
       }),
     },
     {
-      id: `sms_${workspaceId}_${trackSignOff.id}`,
+      id: `sms_${workspaceId}_${trackApproval.id}`,
       workspaceId,
-      trackId: trackSignOff.id,
-      trackTitle: trackSignOff.title,
-      theme: trackSignOff.theme,
+      trackId: trackApproval.id,
+      trackTitle: trackApproval.title,
+      theme: trackApproval.theme,
       ownerId: pAlice.id,
       ownerName: pAlice.displayName,
       phoneNumber: pAlice.phoneNumber,
-      cadence: trackSignOff.checkInCadence,
-      nextCheckInDate: trackSignOff.nextCheckInDate,
+      cadence: trackApproval.checkInCadence,
+      nextCheckInDate: trackApproval.nextCheckInDate,
       status: "replied",
       lastMessage: buildSmsCheckInMessage({
         ownerName: pAlice.displayName,
-        theme: trackSignOff.theme,
-        trackTitle: trackSignOff.title,
-        targetDate: trackSignOff.targetDate,
+        theme: trackApproval.theme,
+        trackTitle: trackApproval.title,
+        targetDate: trackApproval.targetDate,
+        approvalRequired: true,
       }),
     },
   ];
@@ -505,7 +508,7 @@ export function createSampleWorkshopData(): SampleDataset {
       trackAdopted,
       trackDrifting,
       trackRuledOut,
-      trackSignOff,
+      trackApproval,
       trackQueued1,
       trackQueued2,
     ],

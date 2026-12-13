@@ -48,11 +48,11 @@ export function exportExecutiveMarkdown(
       : ["_No Why Chain entries recorded._"]),
     ``,
     `## Prioritized Work Tracks (Borda Stack Ranking)`,
-    `| Rank | Theme | Work Track | Borda Score | 1st Votes | Status | Owner | Target Date | Drift |`,
-    `|------|-------|------------|-------------|-----------|--------|-------|-------------|-------|`,
+    `| Rank | Theme | Work Track | Borda Score | 1st Votes | Status | Approval | Owner | Target Date | Drift |`,
+    `|------|-------|------------|-------------|-----------|--------|----------|-------|-------------|-------|`,
     ...sorted.map(
       (t, i) =>
-        `| #${i + 1} | ${t.theme} | ${t.title} | ${t.bordaScore} | ${t.firstPlaceVotes} | ${t.status} | ${t.ownerName ?? "Unassigned"} | ${t.targetDate || "-"} | ${t.driftScore} |`
+        `| #${i + 1} | ${t.theme} | ${t.title} | ${t.bordaScore} | ${t.firstPlaceVotes} | ${t.status} | ${t.requiresApproval ? "Required" : "Autonomous"} | ${t.ownerName ?? "Unassigned"} | ${t.targetDate || "-"} | ${t.driftScore} |`
     ),
     ``,
     `## Adopted into Process (${adopted.length})`,

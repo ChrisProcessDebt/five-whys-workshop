@@ -42,7 +42,7 @@ rules_version = '2';
 //   - rankings: map (required, max 100 entries)
 //   - bordaScore: number (required, >= 0)
 //   - firstPlaceVotes: number (required, >= 0)
-//   - status: string (required, 'Queued' | 'Active' | 'Awaiting Sign-Off' | 'Adopted' | 'Ruled Out')
+//   - status: string (required, 'Queued' | 'Active' | 'Awaiting Approval' | 'Adopted' | 'Ruled Out')
 //   - ownerId: string | null (required)
 //   - ownerName: string | null (required)
 //   - startDate: string (required, max 20 chars)
@@ -52,7 +52,9 @@ rules_version = '2';
 //   - nextCheckInDate: string (required, max 20 chars)
 //   - driftScore: number (required, 0..100)
 //   - laneDirection: number (required, 1 or -1)
-//   - signOffRequest: map | null (required)
+//   - requiresApproval: bool (required)
+//   - dependsOnTrackId: string | null (required)
+//   - approvalRequest: map | null (required)
 //   - lessonLearnedNote: string | null (required, max 1000 chars if string)
 //   - checkIns: list<map> (required, max 100 items)
 //
@@ -213,7 +215,9 @@ service cloud.firestore {
           'nextCheckInDate',
           'driftScore',
           'laneDirection',
-          'signOffRequest',
+          'requiresApproval',
+          'dependsOnTrackId',
+          'approvalRequest',
           'lessonLearnedNote',
           'checkIns'
         ]) &&
@@ -234,7 +238,9 @@ service cloud.firestore {
           'nextCheckInDate',
           'driftScore',
           'laneDirection',
-          'signOffRequest',
+          'requiresApproval',
+          'dependsOnTrackId',
+          'approvalRequest',
           'lessonLearnedNote',
           'checkIns'
         ]) &&
@@ -244,7 +250,7 @@ service cloud.firestore {
         data.rankings is map && data.rankings.size() <= 100 &&
         data.bordaScore is number && data.bordaScore >= 0 &&
         data.firstPlaceVotes is number && data.firstPlaceVotes >= 0 &&
-        data.status in ['Queued', 'Active', 'Awaiting Sign-Off', 'Adopted', 'Ruled Out'] &&
+        data.status in ['Queued', 'Active', 'Awaiting Approval', 'Adopted', 'Ruled Out'] &&
         isNullableString(data.ownerId, 128) &&
         isNullableString(data.ownerName, 80) &&
         validStringLength(data.startDate, 0, 25) &&
@@ -254,7 +260,9 @@ service cloud.firestore {
         validStringLength(data.nextCheckInDate, 0, 25) &&
         data.driftScore is number && data.driftScore >= 0 && data.driftScore <= 100 &&
         data.laneDirection in [1, -1] &&
-        (data.signOffRequest == null || data.signOffRequest is map) &&
+        data.requiresApproval is bool &&
+        isNullableString(data.dependsOnTrackId, 128) &&
+        (data.approvalRequest == null || data.approvalRequest is map) &&
         isNullableString(data.lessonLearnedNote, 1000) &&
         isValidList(data.checkIns, 100);
     }

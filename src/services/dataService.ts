@@ -14,14 +14,15 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { auth, db } from "../lib/firebase";
-import type {
-  CheckInCadence,
-  CheckInEvent,
-  ParticipantDoc,
-  SmsQueueJob,
-  TrackDoc,
-  WorkspaceDoc,
-  WorkspaceSnapshot,
+import {
+  getTrackApprovalStatus,
+  type CheckInCadence,
+  type CheckInEvent,
+  type ParticipantDoc,
+  type SmsQueueJob,
+  type TrackDoc,
+  type WorkspaceDoc,
+  type WorkspaceSnapshot,
 } from "../types/v5";
 import {
   addDaysISO,
@@ -71,6 +72,26 @@ function writeLocalStore(store: LocalStoreShape, workspaceId?: string): void {
   } else {
     localListeners.forEach((set) => set.forEach((cb) => cb()));
   }
+}
+
+function normalizeTrack(id: string, raw: Record<string, unknown>): TrackDoc {
+  const rawStatus = String(raw.status ?? "Queued");
+  const status =
+    rawStatus === "Awaiting Sign-Off"
+      ? "Awaiting Approval"
+      : (rawStatus as TrackDoc["status"]);
+  return {
+    ...(raw as unknown as Omit<TrackDoc, "id">),
+    id,
+    status,
+    requiresApproval: Boolean(raw.requiresApproval ?? false),
+    dependsOnTrackId:
+      typeof raw.dependsOnTrackId === "string" ? raw.dependsOnTrackId : null,
+    approvalRequest:
+      (raw.approvalRequest as TrackDoc["approvalRequest"]) ??
+      (raw.signOffRequest as TrackDoc["approvalRequest"]) ??
+      null,
+  };
 }
 
 function stripId<T extends { id: string }>(obj: T): Omit<T, "id"> {
@@ -208,7 +229,9 @@ export function subscribeWorkspace(
     const u3 = onSnapshot(
       collection(db, "workspaces", workspaceId, "tracks"),
       (snap) => {
-        tracks = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as TrackDoc);
+        tracks = snap.docs.map((d) =>
+          normalizeTrack(d.id, d.data() as Record<string, unknown>)
+        );
         emit();
       },
       handleFsError
@@ -775,12 +798,14 @@ export async function claimTrackAtomic(params: {
 export async function logTrackProgressCheckIn(params: {
   workspaceId: string;
   track: TrackDoc;
+  allTracks: TrackDoc[];
   date: string;
   replyCode: "1" | "2" | "3" | "4";
   note: string;
   sentimentScore: number;
-}): Promise<void> {
-  const { workspaceId, track, date, replyCode, note, sentimentScore } = params;
+}): Promise<"check-in" | "ruled-out" | "approval-requested" | "adopted"> {
+  const { workspaceId, track, allTracks, date, replyCode, note, sentimentScore } =
+    params;
 
   if (replyCode === "3") {
     await markTrackRuledOut({
@@ -790,17 +815,31 @@ export async function logTrackProgressCheckIn(params: {
       lessonLearnedNote:
         note.trim() || "Permanently blocked via SMS check-in.",
     });
-    return;
+    return "ruled-out";
   }
 
   if (replyCode === "4") {
-    await requestTrackSignOff({
+    const approval = getTrackApprovalStatus(track, allTracks);
+    if (approval.required) {
+      await requestTrackApproval({
+        workspaceId,
+        track,
+        date,
+        note:
+          note.trim() ||
+          "Completed and ready for independent Approval Review.",
+      });
+      return "approval-requested";
+    }
+    await completeTrackAutonomous({
       workspaceId,
       track,
       date,
-      note: note.trim() || "Completed and ready for independent sign-off review.",
+      note:
+        note.trim() ||
+        "Completed autonomously and Adopted into Process.",
     });
-    return;
+    return "adopted";
   }
 
   // Positive check-in (1) pulls drift down toward 15; Friction (2) pushes drift away
@@ -840,9 +879,78 @@ export async function logTrackProgressCheckIn(params: {
     status: "replied",
     lastMessage: note.trim() || `Reply ${replyCode}`,
   });
+  return "check-in";
 }
 
-export async function requestTrackSignOff(params: {
+/**
+ * Autonomous completion for self-contained tracks that do not require Approval.
+ * Adopts immediately into process and frees owner capacity to 0/1.
+ */
+export async function completeTrackAutonomous(params: {
+  workspaceId: string;
+  track: TrackDoc;
+  date: string;
+  note: string;
+}): Promise<void> {
+  const { workspaceId, track, date, note } = params;
+  const mode = await ensureBackendReady();
+  const adoptedEvent: CheckInEvent = {
+    id: generateId("ci"),
+    date,
+    type: "adopted",
+    sentimentScore: 1.0,
+    driftScoreAfter: 10,
+    note:
+      note.trim() ||
+      `Completed autonomously by ${track.ownerName ?? "owner"} and Adopted into Process.`,
+  };
+
+  if (mode === "firestore") {
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, "workspaces", workspaceId, "tracks", track.id), {
+        status: "Adopted",
+        driftScore: 10,
+        approvalRequest: null,
+        checkIns: [...track.checkIns, adoptedEvent],
+      });
+      if (track.ownerId) {
+        batch.update(
+          doc(db, "workspaces", workspaceId, "participants", track.ownerId),
+          { activeTrackId: null }
+        );
+      }
+      await batch.commit();
+      try {
+        await deleteDoc(doc(db, "sms_queue", `sms_${workspaceId}_${track.id}`));
+      } catch {
+        // ignore if job did not exist
+      }
+      return;
+    } catch (err) {
+      console.warn("Firestore completeTrackAutonomous fallback:", err);
+      currentBackendMode = "local";
+    }
+  }
+
+  const store = readLocalStore();
+  if (store.tracks[workspaceId]?.[track.id]) {
+    store.tracks[workspaceId][track.id] = {
+      ...track,
+      status: "Adopted",
+      driftScore: 10,
+      approvalRequest: null,
+      checkIns: [...track.checkIns, adoptedEvent],
+    };
+  }
+  if (track.ownerId && store.participants[workspaceId]?.[track.ownerId]) {
+    store.participants[workspaceId][track.ownerId].activeTrackId = null;
+  }
+  delete store.smsQueue[`sms_${workspaceId}_${track.id}`];
+  writeLocalStore(store, workspaceId);
+}
+
+export async function requestTrackApproval(params: {
   workspaceId: string;
   track: TrackDoc;
   date: string;
@@ -852,18 +960,18 @@ export async function requestTrackSignOff(params: {
   const event: CheckInEvent = {
     id: generateId("ci"),
     date,
-    type: "sign-off-request",
+    type: "approval-request",
     sentimentScore: 0.9,
     driftScoreAfter: 16,
-    note: note.trim() || "Submitted for independent Sign-Off Review.",
+    note: note.trim() || "Submitted for independent Approval Review.",
   };
 
   await updateTrackDoc(workspaceId, track.id, {
-    status: "Awaiting Sign-Off",
+    status: "Awaiting Approval",
     driftScore: 16,
-    signOffRequest: {
+    approvalRequest: {
       requestedAt: date,
-      note: note.trim() || "Finished and ready for review.",
+      note: note.trim() || "Finished and ready for approval.",
     },
     checkIns: [...track.checkIns, event],
   });
@@ -880,11 +988,11 @@ export async function requestTrackSignOff(params: {
     cadence: track.checkInCadence,
     nextCheckInDate: track.nextCheckInDate,
     status: "replied",
-    lastMessage: `Sign-off requested: ${note.trim()}`,
+    lastMessage: `Approval requested: ${note.trim()}`,
   });
 }
 
-export async function reviewTrackSignOff(params: {
+export async function reviewTrackApproval(params: {
   workspaceId: string;
   track: TrackDoc;
   reviewer: ParticipantDoc;
@@ -896,7 +1004,7 @@ export async function reviewTrackSignOff(params: {
 
   if (track.ownerId === reviewer.id) {
     throw new Error(
-      "Self-approval is disabled. An independent peer or Facilitator must review this track."
+      "Self-approval is disabled. An independent peer or Facilitator must approve this track."
     );
   }
 
@@ -911,7 +1019,7 @@ export async function reviewTrackSignOff(params: {
       driftScoreAfter: 10,
       note:
         reviewNote.trim() ||
-        `Verified and Adopted into Process by ${reviewer.displayName}.`,
+        `Approved and Adopted into Process by ${reviewer.displayName}.`,
     };
 
     if (mode === "firestore") {
@@ -920,11 +1028,11 @@ export async function reviewTrackSignOff(params: {
         batch.update(doc(db, "workspaces", workspaceId, "tracks", track.id), {
           status: "Adopted",
           driftScore: 10,
-          signOffRequest: {
-            requestedAt: track.signOffRequest?.requestedAt ?? date,
-            note: track.signOffRequest?.note ?? "",
+          approvalRequest: {
+            requestedAt: track.approvalRequest?.requestedAt ?? date,
+            note: track.approvalRequest?.note ?? "",
             reviewedBy: reviewer.displayName,
-            reviewNote: reviewNote.trim() || "Verified & Adopted into Process.",
+            reviewNote: reviewNote.trim() || "Approved & Adopted into Process.",
           },
           checkIns: [...track.checkIns, adoptedEvent],
         });
@@ -942,7 +1050,7 @@ export async function reviewTrackSignOff(params: {
         }
         return;
       } catch (err) {
-        console.warn("Firestore reviewTrackSignOff fallback:", err);
+        console.warn("Firestore reviewTrackApproval fallback:", err);
         currentBackendMode = "local";
       }
     }
@@ -953,11 +1061,11 @@ export async function reviewTrackSignOff(params: {
         ...track,
         status: "Adopted",
         driftScore: 10,
-        signOffRequest: {
-          requestedAt: track.signOffRequest?.requestedAt ?? date,
-          note: track.signOffRequest?.note ?? "",
+        approvalRequest: {
+          requestedAt: track.approvalRequest?.requestedAt ?? date,
+          note: track.approvalRequest?.note ?? "",
           reviewedBy: reviewer.displayName,
-          reviewNote: reviewNote.trim() || "Verified & Adopted into Process.",
+          reviewNote: reviewNote.trim() || "Approved & Adopted into Process.",
         },
         checkIns: [...track.checkIns, adoptedEvent],
       };
@@ -984,13 +1092,36 @@ export async function reviewTrackSignOff(params: {
     status: "Active",
     driftScore: 35,
     nextCheckInDate: nextCadenceDate(date, track.checkInCadence),
-    signOffRequest: {
-      requestedAt: track.signOffRequest?.requestedAt ?? date,
-      note: track.signOffRequest?.note ?? "",
+    approvalRequest: {
+      requestedAt: track.approvalRequest?.requestedAt ?? date,
+      note: track.approvalRequest?.note ?? "",
       reviewedBy: reviewer.displayName,
       reviewNote: reviewNote.trim() || "Needs adjustments before adoption.",
     },
     checkIns: [...track.checkIns, feedbackEvent],
+  });
+}
+
+export async function reopenAdoptedTrack(params: {
+  workspaceId: string;
+  track: TrackDoc;
+  reopenedBy: ParticipantDoc;
+  date: string;
+}): Promise<void> {
+  const { workspaceId, track, reopenedBy, date } = params;
+  const event: CheckInEvent = {
+    id: generateId("ci"),
+    date,
+    type: "review-feedback",
+    sentimentScore: -0.2,
+    driftScoreAfter: 35,
+    note: `Reopened by ${reopenedBy.displayName} for follow-up verification.`,
+  };
+  await updateTrackDoc(workspaceId, track.id, {
+    status: "Active",
+    driftScore: 35,
+    nextCheckInDate: nextCadenceDate(date, track.checkInCadence),
+    checkIns: [...track.checkIns, event],
   });
 }
 

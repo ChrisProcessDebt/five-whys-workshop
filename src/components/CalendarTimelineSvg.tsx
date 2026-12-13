@@ -165,7 +165,7 @@ export function CalendarTimelineSvg({
           <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Drifting / Pivot
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-purple-600" /> Awaiting Sign-Off
+          <span className="h-2.5 w-2.5 rounded-full bg-purple-600" /> Awaiting Approval
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Adopted into Process
@@ -315,7 +315,7 @@ export function CalendarTimelineSvg({
                   workspace.simulatedToday > track.targetDate));
             const isAdopted = track.status === "Adopted";
             const isRuledOut = track.status === "Ruled Out";
-            const isAwaiting = track.status === "Awaiting Sign-Off";
+            const isAwaiting = track.status === "Awaiting Approval";
             const isSelected = track.id === selectedTrackId;
 
             const strokeColor = isAdopted
@@ -357,7 +357,7 @@ export function CalendarTimelineSvg({
               let cy = driftToY(ci.driftScoreAfter, track.laneDirection);
               if (ci.type === "adopted") {
                 cy = TRUNK_Y;
-              } else if (ci.type === "sign-off-request") {
+              } else if (ci.type === "approval-request") {
                 cy = TRUNK_Y - track.laneDirection * 18;
               }
               pts.push({
@@ -467,7 +467,7 @@ export function CalendarTimelineSvg({
                       : isAdopted
                         ? `✓ ${track.ownerName ?? ""} Adopted`
                         : isAwaiting
-                          ? `Review: ${track.ownerName ?? ""}`
+                          ? `Approval: ${track.ownerName ?? ""}`
                           : isDrifting
                             ? `⚠ ${track.ownerName ?? ""} (${track.driftScore})`
                             : `${track.ownerName ?? ""} · ${track.theme}`}
@@ -532,12 +532,12 @@ export function CalendarTimelineSvg({
             )}
 
           {activeDetailTrack.status === "Adopted" &&
-            activeDetailTrack.signOffRequest?.reviewNote && (
+            activeDetailTrack.approvalRequest?.reviewNote && (
               <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                 <span>
-                  <strong>Verified by {activeDetailTrack.signOffRequest.reviewedBy}:</strong>{" "}
-                  {activeDetailTrack.signOffRequest.reviewNote}
+                  <strong>Approved by {activeDetailTrack.approvalRequest.reviewedBy}:</strong>{" "}
+                  {activeDetailTrack.approvalRequest.reviewNote}
                 </span>
               </div>
             )}
