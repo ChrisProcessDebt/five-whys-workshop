@@ -437,9 +437,25 @@ export function ProcessRunGraphSvg({
                   height={30}
                   rx={7}
                   fill={isSelected ? "#0f172a" : "#ffffff"}
-                  stroke={stroke}
+                  stroke={
+                    stream.improvementFlag ||
+                    stream.tasks.some((t) => t.improvementFlag)
+                      ? "#f59e0b"
+                      : stroke
+                  }
                   strokeWidth={isSelected ? 2 : 1.2}
                 />
+                {(stream.improvementFlag ||
+                  stream.tasks.some((t) => t.improvementFlag)) && (
+                  <circle cx={133} cy={laneY - 9} r={4.5} fill="#f59e0b">
+                    <title>
+                      {stream.improvementFlag?.note ||
+                        stream.tasks.find((t) => t.improvementFlag)
+                          ?.improvementFlag?.note ||
+                        "Flagged for improvement"}
+                    </title>
+                  </circle>
+                )}
                 <text
                   x={18}
                   y={laneY - 2}

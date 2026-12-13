@@ -1,5 +1,15 @@
 import { useState, type FormEvent } from "react";
-import { Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  X,
+} from "lucide-react";
 import type {
   CadenceFrequency,
   CompanyDoc,
@@ -109,7 +119,36 @@ export function ProcessBuilderModal({
       ? initialProcess.streams
       : [createEmptyStream(defaultOwnerName)]
   );
+  const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>(
+    {}
+  );
   const [busy, setBusy] = useState(false);
+
+  function moveStream(index: number, direction: -1 | 1) {
+    setStreams((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  function moveTask(streamId: string, taskIndex: number, direction: -1 | 1) {
+    setStreams((prev) =>
+      prev.map((s) => {
+        if (s.id !== streamId) return s;
+        const target = taskIndex + direction;
+        if (target < 0 || target >= s.tasks.length) return s;
+        const nextTasks = [...s.tasks];
+        [nextTasks[taskIndex], nextTasks[target]] = [
+          nextTasks[target],
+          nextTasks[taskIndex],
+        ];
+        return { ...s, tasks: nextTasks };
+      })
+    );
+  }
 
   function updateStream(
     streamId: string,
@@ -522,7 +561,25 @@ export function ProcessBuilderModal({
                         />
                       </div>
 
-                      <div className="flex items-end justify-end gap-1.5 sm:col-span-2">
+                      <div className="flex items-end justify-end gap-1 sm:col-span-2">
+                        <button
+                          type="button"
+                          disabled={sIdx === 0}
+                          onClick={() => moveStream(sIdx, -1)}
+                          className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                          title="Move workstream up"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sIdx === streams.length - 1}
+                          onClick={() => moveStream(sIdx, 1)}
+                          className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                          title="Move workstream down"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
                         <ColorSwatchPicker
                           value={stream.color}
                           onChange={(color) =>
@@ -610,78 +667,183 @@ export function ProcessBuilderModal({
 
                     {/* Individual Tasks inside this Workstream */}
                     <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">
-                      {stream.tasks.map((task) => {
+                      {stream.tasks.map((task, tIdx) => {
                         const taskOwners = splitOwners(
                           task.ownerName,
                           task.ownerNames
                         );
+                        const isExpanded = Boolean(expandedTaskIds[task.id]);
+                        const hasMeta = Boolean(
+                          task.instructions ||
+                            task.linkUrl ||
+                            (task.checklist && task.checklist.length > 0)
+                        );
                         return (
                           <div
                             key={task.id}
-                            className="grid grid-cols-1 items-center gap-2 rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-12"
+                            className="rounded-lg border border-slate-200 bg-white p-2"
                           >
-                            <input
-                              type="text"
-                              required
-                              value={task.title}
-                              onChange={(e) =>
-                                updateTask(stream.id, task.id, {
-                                  title: e.target.value,
-                                })
-                              }
-                              placeholder="Individual task step..."
-                              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:col-span-5"
-                            />
-                            <div className="sm:col-span-3">
-                              <OwnerPicker
-                                company={company}
-                                currentUserName={defaultOwnerName}
-                                selectedNames={taskOwners}
-                                multi
-                                placeholder="Owner(s)..."
-                                onChange={(names) =>
+                            <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-12">
+                              <input
+                                type="text"
+                                required
+                                value={task.title}
+                                onChange={(e) =>
                                   updateTask(stream.id, task.id, {
-                                    ownerNames: names,
-                                    ownerName: names.join(", "),
+                                    title: e.target.value,
                                   })
                                 }
-                                onAddPerson={onAddPerson}
+                                placeholder="Individual task step..."
+                                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs sm:col-span-4"
                               />
-                            </div>
-                            <div className="sm:col-span-2">
-                              <ToolPicker
-                                company={company}
-                                selectedTools={splitTools(
-                                  task.tool,
-                                  task.tools
-                                )}
-                                onChange={(tools) =>
+                              <div className="sm:col-span-3">
+                                <OwnerPicker
+                                  company={company}
+                                  currentUserName={defaultOwnerName}
+                                  selectedNames={taskOwners}
+                                  multi
+                                  placeholder="Owner(s)..."
+                                  onChange={(names) =>
+                                    updateTask(stream.id, task.id, {
+                                      ownerNames: names,
+                                      ownerName: names.join(", "),
+                                    })
+                                  }
+                                  onAddPerson={onAddPerson}
+                                />
+                              </div>
+                              <div className="sm:col-span-2">
+                                <ToolPicker
+                                  company={company}
+                                  selectedTools={splitTools(
+                                    task.tool,
+                                    task.tools
+                                  )}
+                                  onChange={(tools) =>
+                                    updateTask(stream.id, task.id, {
+                                      tools,
+                                      tool: tools.join(", "),
+                                    })
+                                  }
+                                  onAddTool={onAddTool}
+                                />
+                              </div>
+                              <input
+                                type="number"
+                                value={task.dayOffset}
+                                onChange={(e) =>
                                   updateTask(stream.id, task.id, {
-                                    tools,
-                                    tool: tools.join(", "),
+                                    dayOffset: Number(e.target.value) || 0,
                                   })
                                 }
-                                onAddTool={onAddTool}
+                                title="Day offset relative to Launch Day (T0)"
+                                className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs sm:col-span-1"
                               />
+                              <div className="flex items-center justify-end gap-0.5 sm:col-span-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedTaskIds((prev) => ({
+                                      ...prev,
+                                      [task.id]: !prev[task.id],
+                                    }))
+                                  }
+                                  className={`inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-[10px] font-semibold ${
+                                    hasMeta
+                                      ? "bg-sky-50 text-sky-700"
+                                      : "text-slate-500 hover:bg-slate-100"
+                                  }`}
+                                  title="Edit SOP instructions, link, and sub-checklist"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="h-3 w-3" />
+                                  ) : (
+                                    <ChevronRight className="h-3 w-3" />
+                                  )}
+                                  <FileText className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={tIdx === 0}
+                                  onClick={() => moveTask(stream.id, tIdx, -1)}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"
+                                  title="Move task up"
+                                >
+                                  <ArrowUp className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={tIdx === stream.tasks.length - 1}
+                                  onClick={() => moveTask(stream.id, tIdx, 1)}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"
+                                  title="Move task down"
+                                >
+                                  <ArrowDown className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeTask(stream.id, task.id)}
+                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  title="Remove task"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
-                            <input
-                              type="number"
-                              value={task.dayOffset}
-                              onChange={(e) =>
-                                updateTask(stream.id, task.id, {
-                                  dayOffset: Number(e.target.value) || 0,
-                                })
-                              }
-                              title="Day offset relative to Launch Day (T0)"
-                              className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs sm:col-span-1"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => removeTask(stream.id, task.id)}
-                              className="flex items-center justify-center rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 sm:col-span-1"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+
+                            {isExpanded && (
+                              <div className="mt-2 grid grid-cols-1 gap-2 border-t border-slate-100 pt-2 sm:grid-cols-2">
+                                <div>
+                                  <label className="mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                                    SOP / Instructions
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    value={task.instructions ?? ""}
+                                    onChange={(e) =>
+                                      updateTask(stream.id, task.id, {
+                                        instructions: e.target.value,
+                                      })
+                                    }
+                                    placeholder="Step-by-step instructions..."
+                                    className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
+                                  />
+                                  <label className="mt-1.5 mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                                    Reference Link URL
+                                  </label>
+                                  <input
+                                    type="url"
+                                    value={task.linkUrl ?? ""}
+                                    onChange={(e) =>
+                                      updateTask(stream.id, task.id, {
+                                        linkUrl: e.target.value,
+                                      })
+                                    }
+                                    placeholder="https://..."
+                                    className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                                    Sub-Checklist (one item per line)
+                                  </label>
+                                  <textarea
+                                    rows={4}
+                                    value={(task.checklist ?? []).join("\n")}
+                                    onChange={(e) =>
+                                      updateTask(stream.id, task.id, {
+                                        checklist: e.target.value
+                                          .split("\n")
+                                          .map((l) => l.trim())
+                                          .filter(Boolean),
+                                      })
+                                    }
+                                    placeholder={"Item 1\nItem 2\nItem 3"}
+                                    className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
+                                  />
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })}

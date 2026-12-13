@@ -10,6 +10,7 @@ import {
   Edit3,
   ExternalLink,
   FileText,
+  Flag,
   Layers,
   Link2,
   Plus,
@@ -84,6 +85,16 @@ export function ProcessRunView({
   const [draftLinkUrl, setDraftLinkUrl] = useState("");
   const [draftChecklistText, setDraftChecklistText] = useState("");
   const [savingTask, setSavingTask] = useState(false);
+
+  // Improvement Flag / Bookmark modal state (for stream or individual task)
+  const [flagTarget, setFlagTarget] = useState<{
+    streamId: string;
+    taskId?: string;
+    label: string;
+    existingNote: string;
+  } | null>(null);
+  const [flagNoteDraft, setFlagNoteDraft] = useState("");
+  const [savingFlag, setSavingFlag] = useState(false);
 
   const tasksByTool = useMemo(() => {
     const groups = new Map<
@@ -410,6 +421,63 @@ export function ProcessRunView({
     }
   }
 
+  async function handleSaveImprovementFlag(e: FormEvent) {
+    e.preventDefault();
+    if (!flagTarget || !flagNoteDraft.trim()) return;
+    setSavingFlag(true);
+    try {
+      const flagObj = {
+        note: flagNoteDraft.trim(),
+        flaggedBy: currentUserLabel,
+        flaggedAt: new Date().toISOString(),
+      };
+      const updatedProcess: ProcessDoc = {
+        ...process,
+        streams: process.streams.map((s) => {
+          if (s.id !== flagTarget.streamId) return s;
+          if (flagTarget.taskId) {
+            return {
+              ...s,
+              tasks: s.tasks.map((t) =>
+                t.id === flagTarget.taskId
+                  ? { ...t, improvementFlag: flagObj }
+                  : t
+              ),
+            };
+          }
+          return { ...s, improvementFlag: flagObj };
+        }),
+      };
+      await onUpdateProcess(updatedProcess);
+      setFlagTarget(null);
+      setFlagNoteDraft("");
+    } finally {
+      setSavingFlag(false);
+    }
+  }
+
+  async function handleClearImprovementFlag(
+    streamId: string,
+    taskId?: string
+  ) {
+    const updatedProcess: ProcessDoc = {
+      ...process,
+      streams: process.streams.map((s) => {
+        if (s.id !== streamId) return s;
+        if (taskId) {
+          return {
+            ...s,
+            tasks: s.tasks.map((t) =>
+              t.id === taskId ? { ...t, improvementFlag: null } : t
+            ),
+          };
+        }
+        return { ...s, improvementFlag: null };
+      }),
+    };
+    await onUpdateProcess(updatedProcess);
+  }
+
   async function handleDeleteTask(streamId: string, taskId: string) {
     if (!window.confirm("Remove this task step from the process?")) return;
     const updatedProcess: ProcessDoc = {
@@ -662,6 +730,26 @@ export function ProcessRunView({
                     </span>
                     <button
                       type="button"
+                      onClick={() => {
+                        setFlagTarget({
+                          streamId: stream.id,
+                          label: stream.name,
+                          existingNote: stream.improvementFlag?.note ?? "",
+                        });
+                        setFlagNoteDraft(stream.improvementFlag?.note ?? "");
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                        stream.improvementFlag
+                          ? "border-amber-300 bg-amber-100 text-amber-900"
+                          : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-amber-50 hover:text-amber-800"
+                      }`}
+                      title="Flag this workstream for improvement"
+                    >
+                      <Flag className="h-3 w-3" />
+                      {stream.improvementFlag ? "Flagged" : "Flag"}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openTaskEditor(stream.id, null)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                     >
@@ -670,6 +758,48 @@ export function ProcessRunView({
                     </button>
                   </div>
                 </div>
+
+                {stream.improvementFlag && (
+                  <div
+                    className="mt-2.5 flex flex-wrap items-start justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-start gap-2">
+                      <Flag className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      <div>
+                        <span className="font-bold uppercase tracking-wide text-amber-800">
+                          Improvement Flag:
+                        </span>{" "}
+                        <span>{stream.improvementFlag.note}</span>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFlagTarget({
+                            streamId: stream.id,
+                            label: stream.name,
+                            existingNote: stream.improvementFlag?.note ?? "",
+                          });
+                          setFlagNoteDraft(stream.improvementFlag?.note ?? "");
+                        }}
+                        className="text-amber-800 hover:underline"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleClearImprovementFlag(stream.id)
+                        }
+                        className="text-emerald-700 hover:underline"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {prereq && !prereqDone && state.status === "Pending" && (
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
@@ -813,6 +943,28 @@ export function ProcessRunView({
                             )}
                             <button
                               type="button"
+                              onClick={() => {
+                                setFlagTarget({
+                                  streamId: stream.id,
+                                  taskId: task.id,
+                                  label: task.title,
+                                  existingNote: task.improvementFlag?.note ?? "",
+                                });
+                                setFlagNoteDraft(
+                                  task.improvementFlag?.note ?? ""
+                                );
+                              }}
+                              className={`rounded p-1 ${
+                                task.improvementFlag
+                                  ? "bg-amber-100 text-amber-700"
+                                  : "text-slate-400 hover:bg-amber-50 hover:text-amber-700"
+                              }`}
+                              title="Flag this task for improvement"
+                            >
+                              <Flag className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openTaskEditor(stream.id, task)}
                               className="rounded p-1 text-slate-400 hover:bg-white hover:text-sky-700"
                               title="Edit task, SOP instructions, link, or checklist"
@@ -831,6 +983,29 @@ export function ProcessRunView({
                             </button>
                           </div>
                         </div>
+
+                        {/* Task-level Improvement Flag callout */}
+                        {task.improvementFlag && (
+                          <div className="mt-1.5 ml-6 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-950">
+                            <span className="flex items-center gap-1.5">
+                              <Flag className="h-3 w-3 shrink-0 text-amber-600" />
+                              <strong>Improve:</strong>{" "}
+                              {task.improvementFlag.note}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleClearImprovementFlag(
+                                  stream.id,
+                                  task.id
+                                )
+                              }
+                              className="font-semibold text-emerald-700 hover:underline"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        )}
 
                         {/* Expanded Task Metadata (SOP, Link, Interactive Sub-Checklist) */}
                         {isExpanded && hasMeta && (
@@ -921,6 +1096,58 @@ export function ProcessRunView({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Improvement Flag / Bookmark Modal */}
+      {flagTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleSaveImprovementFlag}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-amber-800">
+                <Flag className="h-4 w-4 text-amber-600" />
+                <h3 className="text-base font-bold">Flag for Improvement</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFlagTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Bookmark <strong>{flagTarget.label}</strong> with a note on what
+              you want to improve or automate next.
+            </p>
+            <textarea
+              rows={3}
+              required
+              value={flagNoteDraft}
+              onChange={(e) => setFlagNoteDraft(e.target.value)}
+              placeholder="e.g., Create an agent that generates tags and classification for my blog post..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFlagTarget(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingFlag || !flagNoteDraft.trim()}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white hover:bg-amber-600 disabled:opacity-50"
+              >
+                {savingFlag ? "Saving..." : "Save Improvement Flag"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

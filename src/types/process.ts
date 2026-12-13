@@ -46,6 +46,12 @@ export interface CompanyDoc {
   tools?: string[];
 }
 
+export interface ImprovementFlag {
+  note: string;
+  flaggedBy: string;
+  flaggedAt: string;
+}
+
 export interface ProcessTaskTemplate {
   id: string;
   title: string;
@@ -59,6 +65,7 @@ export interface ProcessTaskTemplate {
   instructions?: string;
   linkUrl?: string;
   checklist?: string[];
+  improvementFlag?: ImprovementFlag | null;
 }
 
 export interface ProcessStreamTemplate {
@@ -73,6 +80,7 @@ export interface ProcessStreamTemplate {
   dependsOnStreamId: string | null;
   requiresApproval: boolean;
   approverName?: string | null;
+  improvementFlag?: ImprovementFlag | null;
   tasks: ProcessTaskTemplate[];
 }
 
