@@ -326,7 +326,7 @@ export function ProcessRunView({
       </div>
 
       {viewMode === "by-tool" ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="space-y-4">
           {tasksByTool.map(([toolName, items]) => {
             const doneCount = items.filter((i) => i.completed).length;
             return (
@@ -383,8 +383,8 @@ export function ProcessRunView({
           })}
         </div>
       ) : (
-      /* Workstream Cards with Individual Roll-Up Tasks */
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      /* Workstream Cards with Individual Roll-Up Tasks (Single Column) */
+      <div className="space-y-4">
         {process.streams.map((stream) => {
           const state: StreamRunState = run.streamStates[stream.id] ?? {
             status: stream.dependsOnStreamId ? "Pending" : "In Progress",

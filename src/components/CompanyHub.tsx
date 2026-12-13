@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { User } from "firebase/auth";
 import {
   ArchiveRestore,
@@ -27,7 +27,12 @@ import {
   updateProcessRun,
 } from "../services/companyService";
 import { createWorkspaceSession, updateWorkspaceDoc } from "../services/dataService";
-import type { CompanyDoc, ProcessDoc, ProcessRunDoc } from "../types/process";
+import type {
+  CompanyDoc,
+  ProcessDoc,
+  ProcessRunDoc,
+  ProcessSchedule,
+} from "../types/process";
 import { addDaysISO, formatShortDate, todayISO } from "../utils/dates";
 import { createPodcastDeliveryTemplate } from "../utils/podcastTemplate";
 import { getNextScheduledDates } from "../utils/schedule";
@@ -265,6 +270,83 @@ export function CompanyHub({
 
   const visibleProcesses = processes.filter((p) => p.status !== "Archived");
   const archivedProcesses = processes.filter((p) => p.status === "Archived");
+
+  // Compute upcoming scheduled dates automatically for all active recurring processes
+  // so users can click any future date under Live Process Runs to start it early!
+  const upcomingScheduledRuns = useMemo(() => {
+    const items: Array<{
+      process: ProcessDoc;
+      launchDate: string;
+    }> = [];
+
+    for (const proc of visibleProcesses) {
+      let effectiveSchedule: ProcessSchedule | undefined = proc.schedule;
+      if (!effectiveSchedule) {
+        const lower = proc.cadence.toLowerCase();
+        if (lower.includes("week")) {
+          // Match weekday of latest run for this process, or default to Tuesday (2)
+          const procRuns = runs
+            .filter((r) => r.processId === proc.id)
+            .sort((a, b) => b.launchDate.localeCompare(a.launchDate));
+          let dow = 2;
+          if (procRuns[0]?.launchDate) {
+            const [y, m, d] = procRuns[0].launchDate.split("-").map(Number);
+            dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+          }
+          effectiveSchedule = {
+            frequency: "weekly",
+            interval: 1,
+            dayOfWeek: dow,
+          };
+        } else if (lower.includes("month")) {
+          effectiveSchedule = {
+            frequency: "monthly",
+            interval: 1,
+            monthlyRule: "first-day",
+          };
+        } else if (lower.includes("day") || lower.includes("daily")) {
+          effectiveSchedule = { frequency: "daily", interval: 1 };
+        }
+      }
+
+      if (!effectiveSchedule || effectiveSchedule.frequency === "on-demand") {
+        continue;
+      }
+
+      const existingDates = new Set(
+        runs.filter((r) => r.processId === proc.id).map((r) => r.launchDate)
+      );
+      const nextDates = getNextScheduledDates(effectiveSchedule, todayISO(), 6)
+        .filter((dt) => !existingDates.has(dt))
+        .slice(0, 4);
+
+      for (const dt of nextDates) {
+        items.push({ process: proc, launchDate: dt });
+      }
+    }
+
+    return items.sort((a, b) => a.launchDate.localeCompare(b.launchDate));
+  }, [visibleProcesses, runs]);
+
+  async function handleStartUpcomingEarly(proc: ProcessDoc, launchDate: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await launchProcessRun({
+        companyId: activeCompanyId,
+        process: proc,
+        title: `${proc.name} — ${formatShortDate(launchDate)}`,
+        launchDate,
+      });
+      setSelectedRunId(created.id);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not start upcoming run."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const activeRun = runs.find((r) => r.id === selectedRunId) ?? null;
   const activeRunProcess = activeRun
@@ -628,50 +710,95 @@ export function CompanyHub({
           )}
         </section>
 
-        {/* Right: Active & Completed Process Runs */}
+        {/* Right: Active & Upcoming Scheduled Process Runs */}
         <section className="space-y-4 lg:col-span-5">
           <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-600">
             <Calendar className="h-4 w-4 text-indigo-600" />
             Live Process Runs ({runs.length})
           </h2>
 
-          {runs.length === 0 ? (
+          {runs.length === 0 && upcomingScheduledRuns.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
-              Click <strong>Start Live Process Run</strong> on any blueprint
-              (e.g., an upcoming Podcast Episode) to auto-schedule all stream
-              due dates and check off tasks.
+              Click <strong>Start Live Run</strong> on any blueprint (e.g., an
+              upcoming Podcast Episode) to auto-schedule all stream due dates
+              and check off tasks.
             </div>
           ) : (
             <div className="space-y-3">
-              {runs.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => setSelectedRunId(r.id)}
-                  className="block w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-sky-300"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-slate-900">
-                      {r.title}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        r.status === "Completed"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : r.status === "Awaiting Approval"
-                            ? "bg-purple-100 text-purple-800"
-                            : "bg-sky-100 text-sky-800"
-                      }`}
-                    >
-                      {r.status}
-                    </span>
+              {[...runs]
+                .sort((a, b) => a.launchDate.localeCompare(b.launchDate))
+                .map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setSelectedRunId(r.id)}
+                    className="block w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-sky-300"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-900">
+                        {r.title}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          r.status === "Completed"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : r.status === "Awaiting Approval"
+                              ? "bg-purple-100 text-purple-800"
+                              : "bg-sky-100 text-sky-800"
+                        }`}
+                      >
+                        {r.status}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {r.processName} · Launch Day (T0):{" "}
+                      <strong>{formatShortDate(r.launchDate)}</strong>
+                    </p>
+                  </button>
+                ))}
+
+              {upcomingScheduledRuns.length > 0 && (
+                <div className="pt-2">
+                  <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Upcoming Scheduled Dates (Click to Start Early)
+                  </h3>
+                  <div className="space-y-2.5">
+                    {upcomingScheduledRuns.map((item) => (
+                      <div
+                        key={`${item.process.id}_${item.launchDate}`}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-slate-300 bg-white/80 p-3.5 transition hover:border-indigo-300 hover:bg-white"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
+                              {formatShortDate(item.launchDate)}
+                            </span>
+                            <span className="truncate text-xs font-bold text-slate-800">
+                              {item.process.name}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            Scheduled Launch Day (T0) · {item.process.cadence}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void handleStartUpcomingEarly(
+                              item.process,
+                              item.launchDate
+                            )
+                          }
+                          className="shrink-0 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                        >
+                          Start Early
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {r.processName} · Launch Day (T0):{" "}
-                    <strong>{formatShortDate(r.launchDate)}</strong>
-                  </p>
-                </button>
-              ))}
+                </div>
+              )}
             </div>
           )}
         </section>
