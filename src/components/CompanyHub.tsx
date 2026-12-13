@@ -473,6 +473,7 @@ export function CompanyHub({
       dueDate: string;
       completed: boolean;
       blockedByName: string | null;
+      blockedBySelf: boolean;
       waitingOnlyForApproval: boolean;
     }> = [];
 
@@ -509,6 +510,26 @@ export function CompanyHub({
           streamStatus === "Awaiting Approval" ||
           (blockedByName !== null && upstreamOnlyAwaitingApproval);
 
+        // True if the current user owns any incomplete upstream task/stream in the lineage
+        const blockedBySelf =
+          blockedByName !== null &&
+          incompleteUpstream.some((u) => {
+            const uState = r.streamStates[u.id];
+            const uOwner =
+              u.ownerName?.trim() || (u.ownerNames ?? []).join(", ").trim();
+            if (u.tasks.length === 0) {
+              return isMe(uOwner);
+            }
+            return u.tasks.some((ut) => {
+              if (uState?.tasks[ut.id]?.completed) return false;
+              const utOwner =
+                ut.ownerName?.trim() ||
+                (ut.ownerNames ?? []).join(", ").trim() ||
+                uOwner;
+              return isMe(utOwner);
+            });
+          });
+
         const streamOwner =
           s.ownerName?.trim() || (s.ownerNames ?? []).join(", ").trim();
         const streamTool =
@@ -530,6 +551,7 @@ export function CompanyHub({
             dueDate: addDaysISO(r.launchDate, s.dayOffset),
             completed: streamStatus === "Completed",
             blockedByName,
+            blockedBySelf,
             waitingOnlyForApproval,
           });
           continue;
@@ -557,6 +579,7 @@ export function CompanyHub({
             dueDate: addDaysISO(r.launchDate, t.dayOffset),
             completed,
             blockedByName,
+            blockedBySelf,
             waitingOnlyForApproval,
           });
         }
@@ -744,6 +767,14 @@ export function CompanyHub({
         openInstances.every(
           (i) => i.blockedByName !== null && !i.waitingOnlyForApproval
         );
+      const allOpenSelfBlocked =
+        openInstances.length > 0 &&
+        openInstances.every(
+          (i) =>
+            i.blockedByName !== null &&
+            !i.waitingOnlyForApproval &&
+            i.blockedBySelf
+        );
       const firstBlocker =
         openInstances.find((i) => i.blockedByName)?.blockedByName ?? null;
       return {
@@ -753,6 +784,7 @@ export function CompanyHub({
         allCompleted: sortedInstances.every((i) => i.completed),
         anyReadyForApproval,
         allOpenBlocked,
+        allOpenSelfBlocked,
         firstBlocker,
       };
     });
@@ -1276,13 +1308,13 @@ export function CompanyHub({
                           <div
                             key={group.key}
                             className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 transition ${
-                              group.allOpenBlocked ? "opacity-50" : ""
+                              group.allOpenSelfBlocked ? "opacity-60" : ""
                             }`}
                           >
                             <div className="min-w-0 flex-1">
                               <span
                                 className={`block truncate text-xs font-bold ${
-                                  group.allOpenBlocked
+                                  group.allOpenSelfBlocked
                                     ? "text-slate-500"
                                     : "text-slate-800"
                                 }`}
@@ -1324,10 +1356,20 @@ export function CompanyHub({
                               {group.instances.map((inst) => {
                                 const readyApproval =
                                   !inst.completed && inst.waitingOnlyForApproval;
-                                const blocked =
+                                const blockedByOther =
                                   !inst.completed &&
                                   !readyApproval &&
-                                  inst.blockedByName !== null;
+                                  inst.blockedByName !== null &&
+                                  !inst.blockedBySelf;
+                                const blockedBySelf =
+                                  !inst.completed &&
+                                  !readyApproval &&
+                                  inst.blockedByName !== null &&
+                                  inst.blockedBySelf;
+                                const opensLineage =
+                                  readyApproval ||
+                                  blockedByOther ||
+                                  blockedBySelf;
                                 return (
                                   <div
                                     key={inst.run.id}
@@ -1336,15 +1378,17 @@ export function CompanyHub({
                                         ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                         : readyApproval
                                           ? "border-blue-400 bg-blue-600 text-white shadow-2xs"
-                                          : blocked
-                                            ? "border-slate-200 bg-slate-100 text-slate-500 hover:border-slate-300"
-                                            : "border-sky-200 bg-sky-50 text-sky-800"
+                                          : blockedByOther
+                                            ? "border-blue-200 bg-blue-50/75 text-blue-700 hover:bg-blue-100/80"
+                                            : blockedBySelf
+                                              ? "border-slate-200 bg-slate-100 text-slate-500 hover:border-slate-300 hover:text-slate-700"
+                                              : "border-sky-200 bg-sky-50 text-sky-800"
                                     }`}
                                   >
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        if (readyApproval || blocked) {
+                                        if (opensLineage) {
                                           setApprovalModalTarget({
                                             runId: inst.run.id,
                                             processId: inst.process.id,
@@ -1359,9 +1403,11 @@ export function CompanyHub({
                                       title={
                                         readyApproval
                                           ? "Ready for Approval — click to open Approval modal"
-                                          : blocked
-                                            ? `Waiting on ${inst.blockedByName} — click to view upstream lineage & approve`
-                                            : `Toggle ${group.title} for ${formatShortDate(inst.run.launchDate)} run`
+                                          : blockedByOther
+                                            ? `Waiting on ${inst.blockedByName} — click to inspect upstream lineage & approve`
+                                            : blockedBySelf
+                                              ? `Blocked by your own upstream step (${inst.blockedByName}) — click to view lineage`
+                                              : `Toggle ${group.title} for ${formatShortDate(inst.run.launchDate)} run`
                                       }
                                       className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5"
                                     >
@@ -1372,9 +1418,11 @@ export function CompanyHub({
                                       ) : (
                                         <Circle
                                           className={`h-3 w-3 ${
-                                            blocked
-                                              ? "text-slate-400"
-                                              : "text-sky-500"
+                                            blockedByOther
+                                              ? "text-blue-400"
+                                              : blockedBySelf
+                                                ? "text-slate-400"
+                                                : "text-sky-500"
                                           }`}
                                         />
                                       )}
@@ -1408,13 +1456,13 @@ export function CompanyHub({
                               <li
                                 key={group.key}
                                 className={`flex flex-wrap items-center justify-between gap-2 py-2 transition ${
-                                  group.allOpenBlocked ? "opacity-50" : ""
+                                  group.allOpenSelfBlocked ? "opacity-60" : ""
                                 }`}
                               >
                                 <div className="min-w-0 flex-1">
                                   <span
                                     className={`block truncate text-xs font-semibold ${
-                                      group.allOpenBlocked
+                                      group.allOpenSelfBlocked
                                         ? "text-slate-500"
                                         : "text-slate-800"
                                     }`}
@@ -1458,10 +1506,20 @@ export function CompanyHub({
                                     const readyApproval =
                                       !inst.completed &&
                                       inst.waitingOnlyForApproval;
-                                    const blocked =
+                                    const blockedByOther =
                                       !inst.completed &&
                                       !readyApproval &&
-                                      inst.blockedByName !== null;
+                                      inst.blockedByName !== null &&
+                                      !inst.blockedBySelf;
+                                    const blockedBySelf =
+                                      !inst.completed &&
+                                      !readyApproval &&
+                                      inst.blockedByName !== null &&
+                                      inst.blockedBySelf;
+                                    const opensLineage =
+                                      readyApproval ||
+                                      blockedByOther ||
+                                      blockedBySelf;
                                     return (
                                       <div
                                         key={inst.run.id}
@@ -1470,15 +1528,17 @@ export function CompanyHub({
                                             ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                             : readyApproval
                                               ? "border-blue-400 bg-blue-600 text-white shadow-2xs"
-                                              : blocked
-                                                ? "border-slate-200 bg-slate-100 text-slate-500 hover:border-slate-300"
-                                                : "border-sky-200 bg-sky-50 text-sky-800"
+                                              : blockedByOther
+                                                ? "border-blue-200 bg-blue-50/75 text-blue-700 hover:bg-blue-100/80"
+                                                : blockedBySelf
+                                                  ? "border-slate-200 bg-slate-100 text-slate-500 hover:border-slate-300 hover:text-slate-700"
+                                                  : "border-sky-200 bg-sky-50 text-sky-800"
                                         }`}
                                       >
                                         <button
                                           type="button"
                                           onClick={() => {
-                                            if (readyApproval || blocked) {
+                                            if (opensLineage) {
                                               setApprovalModalTarget({
                                                 runId: inst.run.id,
                                                 processId: inst.process.id,
@@ -1493,9 +1553,11 @@ export function CompanyHub({
                                           title={
                                             readyApproval
                                               ? "Ready for Approval — click to open Approval modal"
-                                              : blocked
-                                                ? `Waiting on ${inst.blockedByName} — click to view upstream lineage & approve`
-                                                : `Toggle completion for ${formatShortDate(inst.run.launchDate)} run`
+                                              : blockedByOther
+                                                ? `Waiting on ${inst.blockedByName} — click to inspect upstream lineage & approve`
+                                                : blockedBySelf
+                                                  ? `Blocked by your own upstream step (${inst.blockedByName}) — click to view lineage`
+                                                  : `Toggle completion for ${formatShortDate(inst.run.launchDate)} run`
                                           }
                                           className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5"
                                         >
@@ -1506,9 +1568,11 @@ export function CompanyHub({
                                           ) : (
                                             <Circle
                                               className={`h-3 w-3 ${
-                                                blocked
-                                                  ? "text-slate-400"
-                                                  : "text-sky-500"
+                                                blockedByOther
+                                                  ? "text-blue-400"
+                                                  : blockedBySelf
+                                                    ? "text-slate-400"
+                                                    : "text-sky-500"
                                               }`}
                                             />
                                           )}
