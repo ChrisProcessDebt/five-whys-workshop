@@ -407,6 +407,7 @@ export function CompanyHub({
       tool: string;
       dueDate: string;
       completed: boolean;
+      blockedByName: string | null;
     }> = [];
 
     for (const r of runs) {
@@ -414,6 +415,19 @@ export function CompanyHub({
       const proc = processes.find((p) => p.id === r.processId);
       if (!proc || proc.status === "Archived") continue;
       for (const s of proc.streams) {
+        const prereq = s.dependsOnStreamId
+          ? proc.streams.find((p) => p.id === s.dependsOnStreamId)
+          : null;
+        const streamStatus =
+          r.streamStates[s.id]?.status ??
+          (s.dependsOnStreamId ? "Pending" : "In Progress");
+        const prereqDone =
+          !prereq || r.streamStates[prereq.id]?.status === "Completed";
+        const blockedByName =
+          prereq && !prereqDone && streamStatus === "Pending"
+            ? prereq.name
+            : null;
+
         for (const t of s.tasks) {
           if (!isMe(t.ownerName || s.ownerName)) continue;
           const completed = Boolean(r.streamStates[s.id]?.tasks[t.id]?.completed);
@@ -427,6 +441,7 @@ export function CompanyHub({
             tool: t.tool || s.tool,
             dueDate: addDaysISO(r.launchDate, t.dayOffset),
             completed,
+            blockedByName,
           });
         }
       }
@@ -541,34 +556,40 @@ export function CompanyHub({
       }
     }
 
-    const groups = Array.from(map.values()).map((g) => ({
-      ...g,
-      instances: [...g.instances].sort((a, b) =>
+    const groups = Array.from(map.values()).map((g) => {
+      const sortedInstances = [...g.instances].sort((a, b) =>
         a.run.launchDate.localeCompare(b.run.launchDate)
-      ),
-      openInstances: g.instances.filter((i) => !i.completed),
-      allCompleted: g.instances.every((i) => i.completed),
-    }));
+      );
+      const openInstances = sortedInstances.filter((i) => !i.completed);
+      const allOpenBlocked =
+        openInstances.length > 0 &&
+        openInstances.every((i) => i.blockedByName !== null);
+      const firstBlocker =
+        openInstances.find((i) => i.blockedByName)?.blockedByName ?? null;
+      return {
+        ...g,
+        instances: sortedInstances,
+        openInstances,
+        allCompleted: sortedInstances.every((i) => i.completed),
+        allOpenBlocked,
+        firstBlocker,
+      };
+    });
 
     return {
       openGroups: groups
         .filter((g) => !g.allCompleted)
-        .sort((a, b) => a.earliestDue.localeCompare(b.earliestDue)),
+        .sort((a, b) => {
+          if (a.allOpenBlocked !== b.allOpenBlocked) {
+            return a.allOpenBlocked ? 1 : -1;
+          }
+          return a.earliestDue.localeCompare(b.earliestDue);
+        }),
       completedGroups: groups
         .filter((g) => g.allCompleted)
         .sort((a, b) => a.earliestDue.localeCompare(b.earliestDue)),
     };
   }, [myOwnedTasks]);
-
-  async function handleBatchCompleteGroup(
-    instances: typeof myOwnedTasks
-  ) {
-    const openOnes = instances.filter((i) => !i.completed);
-    const targets = openOnes.length > 0 ? openOnes : instances;
-    for (const item of targets) {
-      await handleToggleHubTask(item);
-    }
-  }
 
   const activeRun = runs.find((r) => r.id === selectedRunId) ?? null;
   const activeRunProcess = activeRun
@@ -836,27 +857,30 @@ export function CompanyHub({
               {groupedMyTasks.openGroups.map((group) => (
                 <li
                   key={group.key}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                  className={`flex flex-wrap items-center justify-between gap-2 py-2.5 transition ${
+                    group.allOpenBlocked ? "opacity-50" : ""
+                  }`}
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleBatchCompleteGroup(group.instances)
-                      }
-                      title="Complete this task across all open runs"
-                      className="shrink-0 text-slate-300 transition hover:text-emerald-600"
+                  <div className="min-w-0 flex-1">
+                    <span
+                      className={`block truncate text-xs font-semibold ${
+                        group.allOpenBlocked
+                          ? "text-slate-500"
+                          : "text-slate-800"
+                      }`}
                     >
-                      <Circle className="h-4 w-4" />
-                    </button>
-                    <div className="min-w-0">
-                      <span className="block truncate text-xs font-semibold text-slate-800">
-                        {group.title}
-                      </span>
-                      <span className="text-[11px] text-slate-400">
+                      {group.title}
+                    </span>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                      <span>
                         {group.processName} · Next due{" "}
                         {formatShortDate(group.earliestDue)}
                       </span>
+                      {group.allOpenBlocked && group.firstBlocker && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[10px] font-semibold text-slate-500">
+                          Waiting on: {group.firstBlocker}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -866,38 +890,52 @@ export function CompanyHub({
                         {group.tool}
                       </span>
                     )}
-                    {group.instances.map((inst) => (
-                      <div
-                        key={inst.run.id}
-                        className={`inline-flex items-center overflow-hidden rounded-lg border text-[11px] font-semibold ${
-                          inst.completed
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                            : "border-sky-200 bg-sky-50 text-sky-800"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleHubTask(inst)}
-                          title={`Toggle completion for ${formatShortDate(inst.run.launchDate)} run`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5"
+                    {group.instances.map((inst) => {
+                      const blocked = !inst.completed && inst.blockedByName !== null;
+                      return (
+                        <div
+                          key={inst.run.id}
+                          className={`inline-flex items-center overflow-hidden rounded-lg border text-[11px] font-semibold ${
+                            inst.completed
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : blocked
+                                ? "border-slate-200 bg-slate-100 text-slate-400"
+                                : "border-sky-200 bg-sky-50 text-sky-800"
+                          }`}
                         >
-                          {inst.completed ? (
-                            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                          ) : (
-                            <Circle className="h-3 w-3 text-sky-500" />
-                          )}
-                          {formatShortDate(inst.run.launchDate)}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedRunId(inst.run.id)}
-                          title={`Open ${formatShortDate(inst.run.launchDate)} run`}
-                          className="border-l border-current/15 px-1.5 py-0.5 hover:bg-black/5"
-                        >
-                          →
-                        </button>
-                      </div>
-                    ))}
+                          <button
+                            type="button"
+                            disabled={blocked}
+                            onClick={() => void handleToggleHubTask(inst)}
+                            title={
+                              blocked
+                                ? `Waiting on prerequisite: ${inst.blockedByName}`
+                                : `Toggle completion for ${formatShortDate(inst.run.launchDate)} run`
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                          >
+                            {inst.completed ? (
+                              <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <Circle
+                                className={`h-3 w-3 ${
+                                  blocked ? "text-slate-300" : "text-sky-500"
+                                }`}
+                              />
+                            )}
+                            {formatShortDate(inst.run.launchDate)}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRunId(inst.run.id)}
+                            title={`Open ${formatShortDate(inst.run.launchDate)} run`}
+                            className="border-l border-current/15 px-1.5 py-0.5 hover:bg-black/5"
+                          >
+                            →
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </li>
               ))}
