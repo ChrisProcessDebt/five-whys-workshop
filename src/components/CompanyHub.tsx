@@ -78,6 +78,7 @@ export function CompanyHub({
   const [inviteName, setInviteName] = useState("");
   const [inviteOpen, setInviteOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const [onlyMine, setOnlyMine] = useState(false);
   const [collapsedTrees, setCollapsedTrees] = useState<Record<string, boolean>>(
     {}
   );
@@ -275,8 +276,34 @@ export function CompanyHub({
     }
   }
 
-  const visibleProcesses = processes.filter((p) => p.status !== "Archived");
+  const allActiveProcesses = processes.filter((p) => p.status !== "Archived");
   const archivedProcesses = processes.filter((p) => p.status === "Archived");
+
+  const visibleProcesses = useMemo(() => {
+    if (!onlyMine) return allActiveProcesses;
+    const meLower = userDisplayName.toLowerCase();
+    const firstWord = meLower.split(" ")[0];
+    const emailLower = (user.email ?? "").toLowerCase();
+    const matchesMe = (val?: string | null) => {
+      if (!val) return false;
+      const lower = val.toLowerCase();
+      return (
+        lower.includes(meLower) ||
+        (firstWord.length >= 3 && lower.includes(firstWord)) ||
+        (emailLower !== "" && lower.includes(emailLower))
+      );
+    };
+    return allActiveProcesses.filter(
+      (proc) =>
+        matchesMe(proc.ownerName) ||
+        proc.streams.some(
+          (s) =>
+            matchesMe(s.ownerName) ||
+            matchesMe(s.approverName) ||
+            s.tasks.some((t) => matchesMe(t.ownerName))
+        )
+    );
+  }, [allActiveProcesses, onlyMine, userDisplayName, user.email]);
 
   // Build file-tree groups: each active Process -> its Live Runs + ONLY the single next open scheduled date
   const processRunTrees = useMemo(() => {
@@ -365,6 +392,7 @@ export function CompanyHub({
         run={activeRun}
         currentUserLabel={userDisplayName}
         onUpdateRun={(updated) => updateProcessRun(activeCompanyId, updated)}
+        onUpdateProcess={(updated) => saveProcessDoc(activeCompanyId, updated)}
         onBack={() => setSelectedRunId(null)}
         onLaunchWorkshop={() => void handleFixWithWorkshop(activeRunProcess)}
       />
@@ -536,6 +564,34 @@ export function CompanyHub({
           {info}
         </div>
       )}
+
+      {/* Filter Bar: All Processes vs Associated With Me */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs font-semibold shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setOnlyMine(false)}
+            className={`rounded-lg px-3 py-1 transition ${
+              !onlyMine
+                ? "bg-slate-900 text-white"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            All Processes ({allActiveProcesses.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setOnlyMine(true)}
+            className={`rounded-lg px-3 py-1 transition ${
+              onlyMine
+                ? "bg-sky-600 text-white"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            My Processes ({userDisplayName})
+          </button>
+        </div>
+      </div>
 
       {/* High-Level Company Process Overview Diagram */}
       {company && processRunTrees.length > 0 && (

@@ -1,21 +1,34 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Circle,
+  Edit3,
+  ExternalLink,
+  FileText,
   Layers,
   Link2,
+  Plus,
   ShieldCheck,
+  Square,
+  Trash2,
   Wrench,
+  X,
 } from "lucide-react";
 import type {
   ProcessDoc,
   ProcessRunDoc,
+  ProcessTaskTemplate,
   StreamColor,
   StreamRunState,
+  StreamRunStatus,
+  TaskRunState,
 } from "../types/process";
-import { addDaysISO, formatShortDate, todayISO } from "../utils/dates";
+import { addDaysISO, formatShortDate, generateId, todayISO } from "../utils/dates";
 import { ProcessRunGraphSvg } from "./ProcessRunGraphSvg";
 
 interface ProcessRunViewProps {
@@ -24,6 +37,7 @@ interface ProcessRunViewProps {
   run: ProcessRunDoc;
   currentUserLabel: string;
   onUpdateRun: (updated: ProcessRunDoc) => Promise<void>;
+  onUpdateProcess: (updated: ProcessDoc) => Promise<void>;
   onBack: () => void;
   onLaunchWorkshop: () => void;
 }
@@ -47,11 +61,29 @@ export function ProcessRunView({
   run,
   currentUserLabel,
   onUpdateRun,
+  onUpdateProcess,
   onBack,
   onLaunchWorkshop,
 }: ProcessRunViewProps) {
   const [selectedStreamId, setSelectedStreamId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"streams" | "by-tool">("streams");
+  const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>(
+    {}
+  );
+
+  // Inline Task / Sub-Step Editor modal state
+  const [editingTarget, setEditingTarget] = useState<{
+    streamId: string;
+    task: ProcessTaskTemplate | null; // null = adding new step to stream
+  } | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftOwner, setDraftOwner] = useState("");
+  const [draftTool, setDraftTool] = useState("");
+  const [draftOffset, setDraftOffset] = useState(0);
+  const [draftInstructions, setDraftInstructions] = useState("");
+  const [draftLinkUrl, setDraftLinkUrl] = useState("");
+  const [draftChecklistText, setDraftChecklistText] = useState("");
+  const [savingTask, setSavingTask] = useState(false);
 
   const tasksByTool = useMemo(() => {
     const groups = new Map<
@@ -65,6 +97,7 @@ export function ProcessRunView({
         dayOffset: number;
         completed: boolean;
         prereqDone: boolean;
+        streamStatus: StreamRunStatus;
       }>
     >();
     for (const stream of process.streams) {
@@ -73,6 +106,10 @@ export function ProcessRunView({
         : null;
       const prereqDone =
         !prereq || run.streamStates[prereq.id]?.status === "Completed";
+      const streamStatus =
+        run.streamStates[stream.id]?.status ??
+        (stream.dependsOnStreamId ? "Pending" : "In Progress");
+
       for (const task of stream.tasks) {
         const rawTools =
           task.tools && task.tools.length > 0
@@ -103,6 +140,7 @@ export function ProcessRunView({
               run.streamStates[stream.id]?.tasks[task.id]?.completed
             ),
             prereqDone,
+            streamStatus,
           });
           groups.set(key, list);
         }
@@ -112,8 +150,8 @@ export function ProcessRunView({
       a[0].localeCompare(b[0])
     );
   }, [process.streams, run.streamStates]);
+
   function recomputeRun(nextStates: Record<string, StreamRunState>): ProcessRunDoc {
-    // Unlock downstream streams whose prerequisite is now Completed
     const resolved: Record<string, StreamRunState> = { ...nextStates };
     for (const stream of process.streams) {
       const state = resolved[stream.id] ?? { status: "Pending", tasks: {} };
@@ -142,6 +180,10 @@ export function ProcessRunView({
     };
   }
 
+  /**
+   * Toggle task completion (supports both checking AND unchecking cleanly
+   * without writing `undefined` fields to Firestore!).
+   */
   async function toggleTask(streamId: string, taskId: string) {
     const stream = process.streams.find((s) => s.id === streamId);
     if (!stream) return;
@@ -153,37 +195,106 @@ export function ProcessRunView({
     const prevTask = currentState.tasks[taskId] ?? { completed: false };
     const nextCompleted = !prevTask.completed;
 
-    const nextTasks = {
+    const nextTaskState: TaskRunState = nextCompleted
+      ? {
+          completed: true,
+          completedBy: currentUserLabel,
+          completedAt: new Date().toISOString(),
+          ...(prevTask.checklistDone
+            ? { checklistDone: prevTask.checklistDone }
+            : {}),
+        }
+      : {
+          completed: false,
+          ...(prevTask.checklistDone
+            ? { checklistDone: prevTask.checklistDone }
+            : {}),
+        };
+
+    const nextTasks: Record<string, TaskRunState> = {
       ...currentState.tasks,
-      [taskId]: {
-        completed: nextCompleted,
-        completedBy: nextCompleted ? currentUserLabel : undefined,
-        completedAt: nextCompleted ? new Date().toISOString() : undefined,
-      },
+      [taskId]: nextTaskState,
     };
 
     const allTasksDone =
       stream.tasks.length > 0 &&
       stream.tasks.every((t) => nextTasks[t.id]?.completed);
 
-    // Check if stream requires approval (explicitly flagged OR another stream depends on it)
     const hasDependents = process.streams.some(
       (other) => other.dependsOnStreamId === stream.id
     );
     const needsApproval = stream.requiresApproval || hasDependents;
 
-    let nextStreamStatus: StreamRunState["status"] = "In Progress";
+    let nextStreamStatus: StreamRunStatus = "In Progress";
     if (allTasksDone) {
       nextStreamStatus = needsApproval ? "Awaiting Approval" : "Completed";
     }
+
+    const nextStreamState: StreamRunState = {
+      status: nextStreamStatus,
+      tasks: nextTasks,
+      ...(currentState.note ? { note: currentState.note } : {}),
+      ...(nextStreamStatus === "Completed" && currentState.approvedBy
+        ? { approvedBy: currentState.approvedBy }
+        : {}),
+    };
+
+    const updated = recomputeRun({
+      ...run.streamStates,
+      [streamId]: nextStreamState,
+    });
+    await onUpdateRun(updated);
+  }
+
+  async function toggleSubChecklistItem(
+    streamId: string,
+    taskId: string,
+    idx: number
+  ) {
+    const currentState: StreamRunState = run.streamStates[streamId] ?? {
+      status: "In Progress",
+      tasks: {},
+    };
+    const prevTask = currentState.tasks[taskId] ?? { completed: false };
+    const key = String(idx);
+    const prevMap = prevTask.checklistDone ?? {};
+    const nextMap = { ...prevMap, [key]: !prevMap[key] };
 
     const updated = recomputeRun({
       ...run.streamStates,
       [streamId]: {
         ...currentState,
-        status: nextStreamStatus,
-        tasks: nextTasks,
+        tasks: {
+          ...currentState.tasks,
+          [taskId]: {
+            ...prevTask,
+            checklistDone: nextMap,
+          },
+        },
       },
+    });
+    await onUpdateRun(updated);
+  }
+
+  async function changeStreamStatus(
+    streamId: string,
+    nextStatus: StreamRunStatus
+  ) {
+    const currentState: StreamRunState = run.streamStates[streamId] ?? {
+      status: "In Progress",
+      tasks: {},
+    };
+    const nextStreamState: StreamRunState = {
+      status: nextStatus,
+      tasks: currentState.tasks,
+      ...(currentState.note ? { note: currentState.note } : {}),
+      ...(nextStatus === "Completed"
+        ? { approvedBy: currentState.approvedBy || currentUserLabel }
+        : {}),
+    };
+    const updated = recomputeRun({
+      ...run.streamStates,
+      [streamId]: nextStreamState,
     });
     await onUpdateRun(updated);
   }
@@ -205,19 +316,111 @@ export function ProcessRunView({
   }
 
   async function approveStream(streamId: string) {
-    const currentState: StreamRunState = run.streamStates[streamId] ?? {
-      status: "Awaiting Approval",
-      tasks: {},
+    await changeStreamStatus(streamId, "Completed");
+  }
+
+  function openTaskEditor(streamId: string, task: ProcessTaskTemplate | null) {
+    const stream = process.streams.find((s) => s.id === streamId);
+    setEditingTarget({ streamId, task });
+    if (task) {
+      setDraftTitle(task.title);
+      setDraftOwner(task.ownerName || stream?.ownerName || "");
+      setDraftTool(task.tool || stream?.tool || "");
+      setDraftOffset(task.dayOffset);
+      setDraftInstructions(task.instructions ?? "");
+      setDraftLinkUrl(task.linkUrl ?? "");
+      setDraftChecklistText((task.checklist ?? []).join("\n"));
+    } else {
+      setDraftTitle("");
+      setDraftOwner(stream?.ownerName || currentUserLabel);
+      setDraftTool(stream?.tool || "");
+      setDraftOffset(stream?.dayOffset ?? 0);
+      setDraftInstructions("");
+      setDraftLinkUrl("");
+      setDraftChecklistText("");
+    }
+  }
+
+  async function handleSaveTaskEditor(e: FormEvent) {
+    e.preventDefault();
+    if (!editingTarget || !draftTitle.trim()) return;
+    setSavingTask(true);
+    try {
+      const checklist = draftChecklistText
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      const cleanTask: ProcessTaskTemplate = {
+        id: editingTarget.task?.id ?? generateId("task"),
+        title: draftTitle.trim(),
+        ownerName: draftOwner.trim() || currentUserLabel,
+        tool: draftTool.trim(),
+        dayOffset: Number(draftOffset) || 0,
+        requiresApproval: editingTarget.task?.requiresApproval ?? false,
+        ...(draftInstructions.trim()
+          ? { instructions: draftInstructions.trim() }
+          : {}),
+        ...(draftLinkUrl.trim() ? { linkUrl: draftLinkUrl.trim() } : {}),
+        ...(checklist.length > 0 ? { checklist } : {}),
+      };
+
+      const updatedProcess: ProcessDoc = {
+        ...process,
+        streams: process.streams.map((s) => {
+          if (s.id !== editingTarget.streamId) return s;
+          const exists = s.tasks.some((t) => t.id === cleanTask.id);
+          return {
+            ...s,
+            tasks: exists
+              ? s.tasks.map((t) => (t.id === cleanTask.id ? cleanTask : t))
+              : [...s.tasks, cleanTask],
+          };
+        }),
+      };
+      await onUpdateProcess(updatedProcess);
+
+      // If newly added task on an already Completed stream, ensure it shows up as incomplete
+      if (!editingTarget.task) {
+        const currentState: StreamRunState =
+          run.streamStates[editingTarget.streamId] ?? {
+            status: "In Progress",
+            tasks: {},
+          };
+        const updatedRun = recomputeRun({
+          ...run.streamStates,
+          [editingTarget.streamId]: {
+            ...currentState,
+            status:
+              currentState.status === "Completed"
+                ? "In Progress"
+                : currentState.status,
+            tasks: {
+              ...currentState.tasks,
+              [cleanTask.id]: { completed: false },
+            },
+          },
+        });
+        await onUpdateRun(updatedRun);
+      }
+
+      setEditingTarget(null);
+    } finally {
+      setSavingTask(false);
+    }
+  }
+
+  async function handleDeleteTask(streamId: string, taskId: string) {
+    if (!window.confirm("Remove this task step from the process?")) return;
+    const updatedProcess: ProcessDoc = {
+      ...process,
+      streams: process.streams.map((s) =>
+        s.id === streamId
+          ? { ...s, tasks: s.tasks.filter((t) => t.id !== taskId) }
+          : s
+      ),
     };
-    const updated = recomputeRun({
-      ...run.streamStates,
-      [streamId]: {
-        ...currentState,
-        status: "Completed",
-        approvedBy: currentUserLabel,
-      },
-    });
-    await onUpdateRun(updated);
+    await onUpdateProcess(updatedProcess);
   }
 
   const totalTasks = process.streams.reduce((sum, s) => sum + s.tasks.length, 0);
@@ -265,7 +468,10 @@ export function ProcessRunView({
               Launch Day (T0): <strong>{formatShortDate(run.launchDate)}</strong>
             </span>
             <span>
-              Progress: <strong>{completedTasks}/{totalTasks} tasks ({pct}%)</strong>
+              Progress:{" "}
+              <strong>
+                {completedTasks}/{totalTasks} tasks ({pct}%)
+              </strong>
             </span>
           </p>
         </div>
@@ -294,7 +500,7 @@ export function ProcessRunView({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
           {viewMode === "streams"
-            ? "Workstreams & Individual Roll-Up Tasks"
+            ? "Workstreams & Individual Roll-Up Tasks (Click any task to toggle or expand metadata)"
             : "Tasks Batched by Tool / Software"}
         </h3>
         <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold shadow-2xs">
@@ -348,7 +554,7 @@ export function ProcessRunView({
                     <li key={`${item.streamId}_${item.taskId}`}>
                       <button
                         type="button"
-                        disabled={!item.prereqDone}
+                        disabled={!item.prereqDone && item.streamStatus === "Pending"}
                         onClick={() => void toggleTask(item.streamId, item.taskId)}
                         className="flex w-full items-start gap-2.5 rounded-lg p-1.5 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                       >
@@ -383,164 +589,470 @@ export function ProcessRunView({
           })}
         </div>
       ) : (
-      /* Workstream Cards with Individual Roll-Up Tasks (Single Column) */
-      <div className="space-y-4">
-        {process.streams.map((stream) => {
-          const state: StreamRunState = run.streamStates[stream.id] ?? {
-            status: stream.dependsOnStreamId ? "Pending" : "In Progress",
-            tasks: {},
-          };
-          const prereq = stream.dependsOnStreamId
-            ? process.streams.find((s) => s.id === stream.dependsOnStreamId)
-            : null;
-          const prereqDone =
-            !prereq || run.streamStates[prereq.id]?.status === "Completed";
-          const targetDue = addDaysISO(run.launchDate, stream.dayOffset);
-          const hasDependents = process.streams.some(
-            (other) => other.dependsOnStreamId === stream.id
-          );
-          const needsApproval = stream.requiresApproval || hasDependents;
-          const isSelected = selectedStreamId === stream.id;
+        /* Single-Column Workstream Cards with Inline Editing & Task Metadata */
+        <div className="space-y-4">
+          {process.streams.map((stream) => {
+            const state: StreamRunState = run.streamStates[stream.id] ?? {
+              status: stream.dependsOnStreamId ? "Pending" : "In Progress",
+              tasks: {},
+            };
+            const prereq = stream.dependsOnStreamId
+              ? process.streams.find((s) => s.id === stream.dependsOnStreamId)
+              : null;
+            const prereqDone =
+              !prereq || run.streamStates[prereq.id]?.status === "Completed";
+            const targetDue = addDaysISO(run.launchDate, stream.dayOffset);
+            const hasDependents = process.streams.some(
+              (other) => other.dependsOnStreamId === stream.id
+            );
+            const needsApproval = stream.requiresApproval || hasDependents;
+            const isSelected = selectedStreamId === stream.id;
 
-          return (
-            <div
-              key={stream.id}
-              onClick={() => setSelectedStreamId(stream.id)}
-              className={`rounded-2xl border border-l-4 ${STREAM_BORDER[stream.color]} bg-white p-4 shadow-xs transition ${
-                isSelected
-                  ? "border-sky-400 ring-2 ring-sky-200"
-                  : "border-slate-200"
-              } ${!prereqDone ? "opacity-80" : ""}`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    {stream.name}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Owner: <strong>{stream.ownerName || "Unassigned"}</strong>
-                    {stream.tool ? ` · Tool: ${stream.tool}` : ""}
-                  </p>
-                </div>
-                <div className="flex flex-col items-end gap-1">
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      state.status === "Completed"
-                        ? "bg-emerald-100 text-emerald-800"
-                        : state.status === "Awaiting Approval"
-                          ? "bg-purple-100 text-purple-800"
-                          : state.status === "Pending"
-                            ? "bg-slate-100 text-slate-600"
-                            : "bg-sky-100 text-sky-800"
-                    }`}
+            return (
+              <div
+                key={stream.id}
+                onClick={() => setSelectedStreamId(stream.id)}
+                className={`rounded-2xl border border-l-4 ${STREAM_BORDER[stream.color]} bg-white p-4 shadow-xs transition ${
+                  isSelected
+                    ? "border-sky-400 ring-2 ring-sky-200"
+                    : "border-slate-200"
+                } ${!prereqDone && state.status === "Pending" ? "opacity-85" : ""}`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {stream.name}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Owner: <strong>{stream.ownerName || "Unassigned"}</strong>
+                      {stream.tool ? ` · Tool: ${stream.tool}` : ""}
+                    </p>
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-2"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    {state.status}
-                  </span>
-                  <span className="text-[11px] font-semibold text-slate-500">
-                    Due {formatShortDate(targetDue)} ({formatOffsetBadge(stream.dayOffset)})
-                  </span>
+                    <select
+                      aria-label={`Status for ${stream.name}`}
+                      value={state.status}
+                      onChange={(e) =>
+                        void changeStreamStatus(
+                          stream.id,
+                          e.target.value as StreamRunStatus
+                        )
+                      }
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                        state.status === "Completed"
+                          ? "border-emerald-200 bg-emerald-100 text-emerald-800"
+                          : state.status === "Awaiting Approval"
+                            ? "border-purple-200 bg-purple-100 text-purple-800"
+                            : state.status === "Pending"
+                              ? "border-slate-200 bg-slate-100 text-slate-600"
+                              : "border-sky-200 bg-sky-100 text-sky-800"
+                      }`}
+                    >
+                      <option value="Pending">Pending</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="Awaiting Approval">Awaiting Approval</option>
+                      <option value="Completed">Completed</option>
+                    </select>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Due {formatShortDate(targetDue)} (
+                      {formatOffsetBadge(stream.dayOffset)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openTaskEditor(stream.id, null)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add Step
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              {prereq && !prereqDone && state.status === "Pending" && (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                    Waiting on: <strong>{prereq.name}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void startStreamEarly(stream.id);
-                    }}
-                    className="rounded-md bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
-                  >
-                    Start Early
-                  </button>
-                </div>
-              )}
+                {prereq && !prereqDone && state.status === "Pending" && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      Waiting on: <strong>{prereq.name}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void startStreamEarly(stream.id);
+                      }}
+                      className="rounded-md bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
+                    >
+                      Start Early
+                    </button>
+                  </div>
+                )}
 
-              {targetDue > todayISO() && state.status === "Completed" && (
-                <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                  ✓ Completed Ahead of Schedule (Due {formatShortDate(targetDue)})
-                </div>
-              )}
+                {targetDue > todayISO() && state.status === "Completed" && (
+                  <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                    ✓ Completed Ahead of Schedule (Due {formatShortDate(targetDue)})
+                  </div>
+                )}
 
-              {needsApproval && state.status !== "Completed" && (
-                <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700">
-                  <ShieldCheck className="h-3 w-3" />
-                  Approval Required
-                  {stream.approverName
-                    ? ` · Approver: ${stream.approverName}`
-                    : hasDependents
-                      ? " (Downstream Dependency)"
-                      : " (Policy)"}
-                </div>
-              )}
+                {needsApproval && state.status !== "Completed" && (
+                  <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700">
+                    <ShieldCheck className="h-3 w-3" />
+                    Approval Required
+                    {stream.approverName
+                      ? ` · Approver: ${stream.approverName}`
+                      : hasDependents
+                        ? " (Downstream Dependency)"
+                        : " (Policy)"}
+                  </div>
+                )}
 
-              <ul className="mt-3 space-y-2 border-t border-slate-100 pt-3">
-                {stream.tasks.map((task) => {
-                  const tState = state.tasks[task.id] ?? { completed: false };
-                  const taskDate = addDaysISO(run.launchDate, task.dayOffset);
-                  return (
-                    <li key={task.id}>
-                      <button
-                        type="button"
-                        disabled={!prereqDone && state.status === "Pending"}
-                        onClick={() => void toggleTask(stream.id, task.id)}
-                        className="flex w-full items-start gap-2.5 rounded-lg p-1.5 text-left transition hover:bg-slate-50 disabled:cursor-not-allowed"
+                <ul
+                  className="mt-3 space-y-2 border-t border-slate-100 pt-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {stream.tasks.map((task) => {
+                    const tState = state.tasks[task.id] ?? { completed: false };
+                    const taskDate = addDaysISO(run.launchDate, task.dayOffset);
+                    const hasMeta = Boolean(
+                      task.instructions ||
+                        task.linkUrl ||
+                        (task.checklist && task.checklist.length > 0)
+                    );
+                    const isExpanded = Boolean(expandedTaskIds[task.id]);
+                    const subDone = (task.checklist ?? []).filter(
+                      (_, idx) => tState.checklistDone?.[String(idx)]
+                    ).length;
+
+                    return (
+                      <li
+                        key={task.id}
+                        className="rounded-xl border border-slate-100 bg-slate-50/50 p-2"
                       >
-                        {tState.completed ? (
-                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                        ) : (
-                          <Circle className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <span
-                            className={`block text-xs font-medium ${
-                              tState.completed
-                                ? "text-slate-400 line-through"
-                                : "text-slate-800"
-                            }`}
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            disabled={!prereqDone && state.status === "Pending"}
+                            onClick={() => void toggleTask(stream.id, task.id)}
+                            className="flex flex-1 items-start gap-2.5 text-left transition hover:opacity-85 disabled:cursor-not-allowed"
                           >
-                            {task.title}
-                          </span>
-                          <span className="mt-0.5 block text-[11px] text-slate-400">
-                            {task.ownerName}
-                            {task.tool ? ` · ${task.tool}` : ""} ·{" "}
-                            {formatShortDate(taskDate)} (
-                            {formatOffsetBadge(task.dayOffset)})
-                          </span>
+                            {tState.completed ? (
+                              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                            ) : (
+                              <Circle className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <span
+                                className={`block text-xs font-semibold ${
+                                  tState.completed
+                                    ? "text-slate-400 line-through"
+                                    : "text-slate-800"
+                                }`}
+                              >
+                                {task.title}
+                              </span>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                                <span>
+                                  {task.ownerName}
+                                  {task.tool ? ` · ${task.tool}` : ""} ·{" "}
+                                  {formatShortDate(taskDate)} (
+                                  {formatOffsetBadge(task.dayOffset)})
+                                </span>
+                                {task.instructions && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-slate-200/70 px-1.5 py-0.2 text-[10px] font-medium text-slate-600">
+                                    <FileText className="h-2.5 w-2.5" />
+                                    SOP
+                                  </span>
+                                )}
+                                {task.linkUrl && (
+                                  <a
+                                    href={task.linkUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-0.5 rounded bg-sky-100 px-1.5 py-0.2 text-[10px] font-semibold text-sky-700 hover:underline"
+                                  >
+                                    <ExternalLink className="h-2.5 w-2.5" />
+                                    Link
+                                  </a>
+                                )}
+                                {task.checklist && task.checklist.length > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-indigo-100 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700">
+                                    <CheckSquare className="h-2.5 w-2.5" />
+                                    {subDone}/{task.checklist.length}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            {hasMeta && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedTaskIds((prev) => ({
+                                    ...prev,
+                                    [task.id]: !prev[task.id],
+                                  }))
+                                }
+                                className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                                title={
+                                  isExpanded
+                                    ? "Hide details"
+                                    : "Show SOP, link & checklist"
+                                }
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openTaskEditor(stream.id, task)}
+                              className="rounded p-1 text-slate-400 hover:bg-white hover:text-sky-700"
+                              title="Edit task, SOP instructions, link, or checklist"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleDeleteTask(stream.id, task.id)
+                              }
+                              className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              title="Remove task"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
 
-              {state.status === "Awaiting Approval" && (
-                <div className="mt-3 border-t border-purple-100 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => void approveStream(stream.id)}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    Approve &amp; Roll Up Into Process
-                  </button>
-                </div>
-              )}
+                        {/* Expanded Task Metadata (SOP, Link, Interactive Sub-Checklist) */}
+                        {isExpanded && hasMeta && (
+                          <div className="mt-2 ml-6 space-y-2 border-t border-slate-200/70 pt-2 text-xs">
+                            {task.instructions && (
+                              <p className="whitespace-pre-wrap text-slate-600">
+                                {task.instructions}
+                              </p>
+                            )}
+                            {task.linkUrl && (
+                              <a
+                                href={task.linkUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                {task.linkUrl}
+                              </a>
+                            )}
+                            {task.checklist && task.checklist.length > 0 && (
+                              <ul className="space-y-1">
+                                {task.checklist.map((itemText, idx) => {
+                                  const checked = Boolean(
+                                    tState.checklistDone?.[String(idx)]
+                                  );
+                                  return (
+                                    <li key={idx}>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void toggleSubChecklistItem(
+                                            stream.id,
+                                            task.id,
+                                            idx
+                                          )
+                                        }
+                                        className="flex items-center gap-2 text-left text-xs text-slate-700 hover:text-slate-900"
+                                      >
+                                        {checked ? (
+                                          <CheckSquare className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                                        ) : (
+                                          <Square className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+                                        )}
+                                        <span
+                                          className={
+                                            checked
+                                              ? "text-slate-400 line-through"
+                                              : ""
+                                          }
+                                        >
+                                          {itemText}
+                                        </span>
+                                      </button>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
 
-              {state.status === "Completed" && state.approvedBy && (
-                <p className="mt-2.5 text-[11px] font-medium text-emerald-700">
-                  ✓ Approved by {state.approvedBy}
-                </p>
-              )}
+                {state.status === "Awaiting Approval" && (
+                  <div className="mt-3 border-t border-purple-100 pt-3">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void approveStream(stream.id);
+                      }}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      Approve &amp; Roll Up Into Process
+                    </button>
+                  </div>
+                )}
+
+                {state.status === "Completed" && state.approvedBy && (
+                  <p className="mt-2.5 text-[11px] font-medium text-emerald-700">
+                    ✓ Approved by {state.approvedBy}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Inline Add / Edit Task + Metadata Modal */}
+      {editingTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleSaveTaskEditor}
+            className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                {editingTarget.task
+                  ? "Edit Task & Details"
+                  : "Add New Step to Workstream"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
-          );
-        })}
-      </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Step / Task Title
+              </label>
+              <input
+                type="text"
+                required
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                placeholder="e.g., Add SEO meta tags and internal links"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Owner
+                </label>
+                <input
+                  type="text"
+                  value={draftOwner}
+                  onChange={(e) => setDraftOwner(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Tool(s)
+                </label>
+                <input
+                  type="text"
+                  value={draftTool}
+                  onChange={(e) => setDraftTool(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Day Offset (T±)
+                </label>
+                <input
+                  type="number"
+                  value={draftOffset}
+                  onChange={(e) => setDraftOffset(Number(e.target.value) || 0)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                SOP / Instructions (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={draftInstructions}
+                onChange={(e) => setDraftInstructions(e.target.value)}
+                placeholder="Describe what this task involves or link to steps..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Reference / Tool Link URL (Optional)
+              </label>
+              <input
+                type="url"
+                value={draftLinkUrl}
+                onChange={(e) => setDraftLinkUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Sub-Checklist Items (one item per line, optional)
+              </label>
+              <textarea
+                rows={3}
+                value={draftChecklistText}
+                onChange={(e) => setDraftChecklistText(e.target.value)}
+                placeholder={"Verify episode audio levels\nAdd show notes timestamps\nDouble-check thumbnail"}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingTarget(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingTask}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {savingTask ? "Saving..." : "Save Step"}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

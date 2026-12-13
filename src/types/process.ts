@@ -56,6 +56,9 @@ export interface ProcessTaskTemplate {
   dayOffset: number; // relative to Launch Day (T0), e.g., -5, 0, +1, +7
   requiresApproval: boolean;
   approverName?: string | null;
+  instructions?: string;
+  linkUrl?: string;
+  checklist?: string[];
 }
 
 export interface ProcessStreamTemplate {
@@ -92,6 +95,7 @@ export interface TaskRunState {
   completedBy?: string;
   completedAt?: string;
   note?: string;
+  checklistDone?: Record<string, boolean>;
 }
 
 export interface StreamRunState {
