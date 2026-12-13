@@ -81,6 +81,7 @@ export function CompanyHub({
   const [inviteOpen, setInviteOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [showCompletedMyTasks, setShowCompletedMyTasks] = useState(false);
+  const [taskScope, setTaskScope] = useState<"mine" | "all">("mine");
   const [onlyMine, setOnlyMine] = useState(false);
   const [collapsedTrees, setCollapsedTrees] = useState<Record<string, boolean>>(
     {}
@@ -382,17 +383,21 @@ export function CompanyHub({
     }
   }
 
-  // My Open Tasks across all live process runs (only tasks owned by logged-in user)
-  const myOwnedTasks = useMemo(() => {
+  // Tasks across all live process runs (supports "My Tasks" and "All Team Tasks")
+  const allLiveRunTasks = useMemo(() => {
     const meLower = userDisplayName.toLowerCase();
     const firstWord = meLower.split(" ")[0];
     const emailLower = (user.email ?? "").toLowerCase();
+    const emailPrefix = emailLower.split("@")[0] ?? "";
+
     const isMe = (ownerStr?: string) => {
       if (!ownerStr) return false;
       const lower = ownerStr.toLowerCase();
       return (
+        lower === "me" ||
         lower.includes(meLower) ||
         (firstWord.length >= 3 && lower.includes(firstWord)) ||
+        (emailPrefix.length >= 3 && lower.includes(emailPrefix)) ||
         (emailLower !== "" && lower.includes(emailLower))
       );
     };
@@ -404,6 +409,8 @@ export function CompanyHub({
       streamName: string;
       taskId: string;
       title: string;
+      ownerName: string;
+      ownedByMe: boolean;
       tool: string;
       dueDate: string;
       completed: boolean;
@@ -428,8 +435,14 @@ export function CompanyHub({
             ? prereq.name
             : null;
 
+        const streamOwner =
+          s.ownerName?.trim() || (s.ownerNames ?? []).join(", ").trim();
+
         for (const t of s.tasks) {
-          if (!isMe(t.ownerName || s.ownerName)) continue;
+          const taskOwner =
+            t.ownerName?.trim() || (t.ownerNames ?? []).join(", ").trim();
+          const effectiveOwner = taskOwner || streamOwner || proc.ownerName;
+          const ownedByMe = isMe(effectiveOwner);
           const completed = Boolean(r.streamStates[s.id]?.tasks[t.id]?.completed);
           items.push({
             run: r,
@@ -438,7 +451,13 @@ export function CompanyHub({
             streamName: s.name,
             taskId: t.id,
             title: t.title,
-            tool: t.tool || s.tool,
+            ownerName: effectiveOwner,
+            ownedByMe,
+            tool:
+              t.tool?.trim() ||
+              (t.tools ?? []).join(", ").trim() ||
+              s.tool?.trim() ||
+              (s.tools ?? []).join(", ").trim(),
             dueDate: addDaysISO(r.launchDate, t.dayOffset),
             completed,
             blockedByName,
@@ -452,6 +471,14 @@ export function CompanyHub({
       return a.dueDate.localeCompare(b.dueDate);
     });
   }, [runs, processes, userDisplayName, user.email]);
+
+  const myOwnedTasks = useMemo(
+    () =>
+      taskScope === "mine"
+        ? allLiveRunTasks.filter((t) => t.ownedByMe)
+        : allLiveRunTasks,
+    [allLiveRunTasks, taskScope]
+  );
 
   async function handleToggleHubTask(item: (typeof myOwnedTasks)[number]) {
     const { run: targetRun, process: proc, streamId, taskId } = item;
@@ -828,14 +855,41 @@ export function CompanyHub({
 
       {/* My Tasks Panel (Grouped Across Runs — Zero Duplicates, Batchable) */}
       {(groupedMyTasks.openGroups.length > 0 ||
-        groupedMyTasks.completedGroups.length > 0) && (
+        groupedMyTasks.completedGroups.length > 0 ||
+        allLiveRunTasks.length > 0) && (
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
-              My Tasks ({groupedMyTasks.openGroups.length} unique ·{" "}
-              {myOwnedTasks.filter((t) => !t.completed).length} open across runs
-              · {userDisplayName})
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                {taskScope === "mine" ? "My Tasks" : "All Team Tasks"} (
+                {groupedMyTasks.openGroups.length} unique ·{" "}
+                {myOwnedTasks.filter((t) => !t.completed).length} open)
+              </h2>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setTaskScope("mine")}
+                  className={`rounded-md px-2 py-0.5 ${
+                    taskScope === "mine"
+                      ? "bg-white text-slate-900 shadow-2xs"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  Mine ({allLiveRunTasks.filter((t) => t.ownedByMe && !t.completed).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTaskScope("all")}
+                  className={`rounded-md px-2 py-0.5 ${
+                    taskScope === "all"
+                      ? "bg-white text-slate-900 shadow-2xs"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  All Team ({allLiveRunTasks.filter((t) => !t.completed).length})
+                </button>
+              </div>
+            </div>
             {groupedMyTasks.completedGroups.length > 0 && (
               <button
                 type="button"
@@ -873,8 +927,11 @@ export function CompanyHub({
                     </span>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                       <span>
-                        {group.processName} · Next due{" "}
-                        {formatShortDate(group.earliestDue)}
+                        {group.processName}
+                        {taskScope === "all" && group.instances[0]?.ownerName
+                          ? ` · Owner: ${group.instances[0].ownerName}`
+                          : ""}{" "}
+                        · Next due {formatShortDate(group.earliestDue)}
                       </span>
                       {group.allOpenBlocked && group.firstBlocker && (
                         <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[10px] font-semibold text-slate-500">
