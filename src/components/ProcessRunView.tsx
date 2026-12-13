@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ArrowLeft,
   Calendar,
@@ -14,6 +15,7 @@ import type {
   StreamRunState,
 } from "../types/process";
 import { addDaysISO, formatShortDate } from "../utils/dates";
+import { ProcessRunGraphSvg } from "./ProcessRunGraphSvg";
 
 interface ProcessRunViewProps {
   companyName: string;
@@ -47,6 +49,7 @@ export function ProcessRunView({
   onBack,
   onLaunchWorkshop,
 }: ProcessRunViewProps) {
+  const [selectedStreamId, setSelectedStreamId] = useState<string | null>(null);
   function recomputeRun(nextStates: Record<string, StreamRunState>): ProcessRunDoc {
     // Unlock downstream streams whose prerequisite is now Completed
     const resolved: Record<string, StreamRunState> = { ...nextStates };
@@ -199,6 +202,16 @@ export function ProcessRunView({
         </button>
       </div>
 
+      {/* Multi-Level Process Flow SVG Graph */}
+      <ProcessRunGraphSvg
+        companyName={companyName}
+        process={process}
+        run={run}
+        selectedStreamId={selectedStreamId}
+        onSelectStream={setSelectedStreamId}
+        onToggleTask={(sId, tId) => void toggleTask(sId, tId)}
+      />
+
       {/* Workstream Cards with Individual Roll-Up Tasks */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {process.streams.map((stream) => {
@@ -216,13 +229,17 @@ export function ProcessRunView({
             (other) => other.dependsOnStreamId === stream.id
           );
           const needsApproval = stream.requiresApproval || hasDependents;
+          const isSelected = selectedStreamId === stream.id;
 
           return (
             <div
               key={stream.id}
-              className={`rounded-2xl border border-slate-200 border-l-4 ${STREAM_BORDER[stream.color]} bg-white p-4 shadow-xs ${
-                !prereqDone ? "opacity-80" : ""
-              }`}
+              onClick={() => setSelectedStreamId(stream.id)}
+              className={`rounded-2xl border border-l-4 ${STREAM_BORDER[stream.color]} bg-white p-4 shadow-xs transition ${
+                isSelected
+                  ? "border-sky-400 ring-2 ring-sky-200"
+                  : "border-slate-200"
+              } ${!prereqDone ? "opacity-80" : ""}`}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
