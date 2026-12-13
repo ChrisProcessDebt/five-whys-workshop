@@ -359,6 +359,7 @@ service cloud.firestore {
 
     function isCompanyDocMember(companyData) {
       return hasEmail() && (
+        request.auth.token.email in companyData.memberEmails ||
         userEmailLower() in companyData.memberEmails ||
         (companyData.domain != '' &&
           userEmailLower().matches('^[^@]+@' + companyData.domain + '$'))
@@ -464,11 +465,17 @@ service cloud.firestore {
     }
 
     match /companies/{companyId} {
-      allow read: if isCompanyDocMember(resource.data);
+      allow get: if hasEmail() && (
+        resource == null ||
+        isCompanyDocMember(resource.data)
+      );
+      allow list: if hasEmail() &&
+        request.auth.token.email in resource.data.memberEmails;
       allow create: if hasEmail() &&
         isValidCompany(request.resource.data) &&
         request.resource.data.ownerUid == request.auth.uid &&
-        userEmailLower() in request.resource.data.memberEmails;
+        (request.auth.token.email in request.resource.data.memberEmails ||
+         userEmailLower() in request.resource.data.memberEmails);
       allow update: if isCompanyDocMember(resource.data) &&
         isValidCompany(request.resource.data) &&
         areImmutableFieldsUnchanged(['ownerUid', 'createdAt', 'domain']);

@@ -58,7 +58,8 @@ export function formatCompanyNameFromDomain(domain: string): string {
  * or auto-creates their primary company anchored to their email domain.
  */
 export async function resolveUserCompanies(user: User): Promise<CompanyDoc[]> {
-  const email = (user.email ?? "").trim().toLowerCase();
+  const rawEmail = (user.email ?? "").trim();
+  const email = rawEmail.toLowerCase();
   if (!email) return [];
 
   const domain = extractDomain(email);
@@ -69,7 +70,7 @@ export async function resolveUserCompanies(user: User): Promise<CompanyDoc[]> {
   try {
     const qInvited = query(
       collection(db, "companies"),
-      where("memberEmails", "array-contains", email)
+      where("memberEmails", "array-contains", rawEmail)
     );
     const snap = await getDocs(qInvited);
     snap.docs.forEach((d) => {
