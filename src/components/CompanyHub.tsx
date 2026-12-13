@@ -10,8 +10,10 @@ import {
   ChevronRight,
   Circle,
   Edit3,
+  ExternalLink,
   FolderOpen,
   GitBranch,
+  Link2,
   Play,
   Plus,
   Sparkles,
@@ -24,9 +26,11 @@ import {
   addCompanyPerson,
   addCompanyTool,
   archiveProcessDoc,
+  DEFAULT_COMPANY_TOOLS,
   inviteCollaborator,
   launchProcessRun,
   restoreProcessDoc,
+  saveCompanyToolLink,
   saveProcessDoc,
   subscribeCompanyWorkspace,
   updateProcessRun,
@@ -43,6 +47,7 @@ import { createPodcastDeliveryTemplate } from "../utils/podcastTemplate";
 import { getNextScheduledDates } from "../utils/schedule";
 import { CompanyOverviewGraphSvg } from "./CompanyOverviewGraphSvg";
 import { ProcessBuilderModal } from "./ProcessBuilderModal";
+import { resolveToolUrl, ToolBadgeList } from "./ProcessPickers";
 import { ProcessRunView } from "./ProcessRunView";
 
 interface CompanyHubProps {
@@ -79,6 +84,11 @@ export function CompanyHub({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteName, setInviteName] = useState("");
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [editingToolName, setEditingToolName] = useState<string | null>(null);
+  const [draftToolUrl, setDraftToolUrl] = useState("");
+  const [newToolName, setNewToolName] = useState("");
+  const [newToolUrl, setNewToolUrl] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [showCompletedMyTasks, setShowCompletedMyTasks] = useState(false);
   const [taskScope, setTaskScope] = useState<"mine" | "all">("mine");
@@ -153,9 +163,45 @@ export function CompanyHub({
     return member.displayName;
   }
 
-  async function handleAddToolInline(toolName: string): Promise<string> {
+  async function handleAddToolInline(
+    toolName: string,
+    toolUrl?: string
+  ): Promise<string> {
     if (!company) return toolName;
-    return addCompanyTool(company, toolName);
+    return addCompanyTool(company, toolName, toolUrl);
+  }
+
+  async function handleSaveToolLinkInline(toolName: string) {
+    if (!company) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await saveCompanyToolLink(company, toolName, draftToolUrl);
+      setEditingToolName(null);
+      setDraftToolUrl("");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not save tool link."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddCatalogToolForm(e: FormEvent) {
+    e.preventDefault();
+    if (!company || !newToolName.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await addCompanyTool(company, newToolName.trim(), newToolUrl.trim());
+      setNewToolName("");
+      setNewToolUrl("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add tool.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleInviteCollaborator(e: FormEvent) {
@@ -750,6 +796,7 @@ export function CompanyHub({
     );
     return (
       <ProcessRunView
+        company={company}
         companyName={company.name}
         process={activeRunProcess}
         run={activeRun}
@@ -813,7 +860,27 @@ export function CompanyHub({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setInviteOpen((prev) => !prev)}
+              onClick={() => {
+                setToolsOpen((prev) => !prev);
+                setInviteOpen(false);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                toolsOpen
+                  ? "border-sky-300 bg-sky-50 text-sky-900"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              Tools &amp; Links (
+              {(company?.tools?.length ? company.tools : DEFAULT_COMPANY_TOOLS).length}
+              )
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInviteOpen((prev) => !prev);
+                setToolsOpen(false);
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <UserPlus className="h-3.5 w-3.5" />
@@ -841,6 +908,129 @@ export function CompanyHub({
             </button>
           </div>
         </div>
+
+        {/* Company Tools & Software Links Drawer */}
+        {toolsOpen && company && (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-600">
+                <Wrench className="h-3.5 w-3.5 text-sky-600" />
+                Company Tools &amp; Software Links
+              </h3>
+              <span className="text-[11px] text-slate-500">
+                Attach a URL to any tool — it becomes a clickable link everywhere
+                that tool appears.
+              </span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {(company.tools?.length
+                ? company.tools
+                : DEFAULT_COMPANY_TOOLS
+              ).map((toolName) => {
+                const url = resolveToolUrl(company, toolName);
+                const isEditing = editingToolName === toolName;
+                return (
+                  <div
+                    key={toolName}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      {url ? (
+                        <a
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Open ${toolName} (${url})`}
+                          className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs font-bold text-sky-700 hover:text-sky-900 hover:underline"
+                        >
+                          <span className="truncate">{toolName}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                        </a>
+                      ) : (
+                        <span className="truncate text-xs font-bold text-slate-800">
+                          {toolName}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingToolName(null);
+                          } else {
+                            setEditingToolName(toolName);
+                            setDraftToolUrl(url ?? "");
+                          }
+                        }}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                          url
+                            ? "bg-sky-50 text-sky-700 hover:bg-sky-100"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        <Link2 className="h-3 w-3" />
+                        {url ? "Edit Link" : "Add Link"}
+                      </button>
+                    </div>
+                    {url && !isEditing && (
+                      <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                        {url}
+                      </p>
+                    )}
+                    {isEditing && (
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={draftToolUrl}
+                          onChange={(e) => setDraftToolUrl(e.target.value)}
+                          placeholder="https://app.example.com"
+                          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1 text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSaveToolLinkInline(toolName)}
+                          className="rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <form
+              onSubmit={handleAddCatalogToolForm}
+              className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3"
+            >
+              <input
+                type="text"
+                required
+                value={newToolName}
+                onChange={(e) => setNewToolName(e.target.value)}
+                placeholder="New tool / software name (e.g., Notion)"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <input
+                type="text"
+                value={newToolUrl}
+                onChange={(e) => setNewToolUrl(e.target.value)}
+                placeholder="Link / URL (e.g., https://notion.so)"
+                className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Tool
+              </button>
+            </form>
+          </div>
+        )}
 
         {/* Team & Cross-Domain Collaborator Drawer */}
         {inviteOpen && company && (
@@ -1080,10 +1270,12 @@ export function CompanyHub({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                              {group.tool && (
-                                <span className="rounded bg-white px-2 py-0.5 font-medium text-slate-600 border border-slate-200">
-                                  {group.tool}
-                                </span>
+                              {group.tool && company && (
+                                <ToolBadgeList
+                                  company={company}
+                                  toolText={group.tool}
+                                  variant="pill"
+                                />
                               )}
                               {group.instances.map((inst) => {
                                 const blocked =
@@ -1186,10 +1378,12 @@ export function CompanyHub({
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                  {group.tool && (
-                                    <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
-                                      {group.tool}
-                                    </span>
+                                  {group.tool && company && (
+                                    <ToolBadgeList
+                                      company={company}
+                                      toolText={group.tool}
+                                      variant="pill"
+                                    />
                                   )}
                                   {group.instances.map((inst) => {
                                     const blocked =
@@ -1384,10 +1578,21 @@ export function CompanyHub({
                     {proc.streams.map((s) => (
                       <span
                         key={s.id}
-                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700"
+                        className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700"
                       >
                         <strong>{s.name}</strong> · {s.ownerName}
-                        {s.tool ? ` (${s.tool})` : ""} · {s.tasks.length} tasks
+                        {s.tool && company && (
+                          <>
+                            <span>(</span>
+                            <ToolBadgeList
+                              company={company}
+                              toolText={s.tool}
+                              variant="inline"
+                            />
+                            <span>)</span>
+                          </>
+                        )}{" "}
+                        · {s.tasks.length} tasks
                       </span>
                     ))}
                   </div>

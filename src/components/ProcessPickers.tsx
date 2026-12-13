@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Plus, UserPlus, Wrench } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ExternalLink,
+  Link2,
+  Plus,
+  UserPlus,
+  Wrench,
+} from "lucide-react";
 import type { CompanyDoc, StreamColor } from "../types/process";
-import { DEFAULT_COMPANY_TOOLS } from "../services/companyService";
+import {
+  DEFAULT_COMPANY_TOOLS,
+  saveCompanyToolLink,
+} from "../services/companyService";
 
 /* -------------------------------------------------------------------------- */
 /*  1. Visual Color Swatch Picker                                             */
@@ -329,7 +340,98 @@ interface ToolPickerProps {
   company: CompanyDoc;
   selectedTools: string[];
   onChange: (tools: string[]) => void;
-  onAddTool: (toolName: string) => Promise<string>;
+  onAddTool: (toolName: string, toolUrl?: string) => Promise<string>;
+}
+
+export function resolveToolUrl(
+  company: CompanyDoc | null | undefined,
+  toolName: string
+): string | null {
+  const clean = toolName.trim().toLowerCase();
+  if (!clean || !company?.toolLinks) return null;
+  for (const [k, v] of Object.entries(company.toolLinks)) {
+    if (k.trim().toLowerCase() === clean && v?.trim()) {
+      return v.trim();
+    }
+  }
+  return null;
+}
+
+export function ToolBadgeList({
+  company,
+  toolText,
+  variant = "pill",
+  className = "",
+}: {
+  company: CompanyDoc;
+  toolText?: string | null;
+  variant?: "pill" | "inline";
+  className?: string;
+}) {
+  const tools = (toolText ?? "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tools.length === 0) return null;
+
+  if (variant === "inline") {
+    return (
+      <span className={`inline-flex flex-wrap items-center gap-1 ${className}`}>
+        {tools.map((tool, idx) => {
+          const url = resolveToolUrl(company, tool);
+          return (
+            <span key={`${tool}_${idx}`} className="inline-flex items-center">
+              {idx > 0 && <span className="mr-1 text-slate-400">,</span>}
+              {url ? (
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  title={`Open ${tool} (${url})`}
+                  className="inline-flex items-center gap-0.5 font-semibold text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900"
+                >
+                  {tool}
+                  <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                </a>
+              ) : (
+                <span>{tool}</span>
+              )}
+            </span>
+          );
+        })}
+      </span>
+    );
+  }
+
+  return (
+    <span className={`inline-flex flex-wrap items-center gap-1 ${className}`}>
+      {tools.map((tool, idx) => {
+        const url = resolveToolUrl(company, tool);
+        return url ? (
+          <a
+            key={`${tool}_${idx}`}
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            title={`Open ${tool} (${url})`}
+            className="inline-flex items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200/80 transition hover:bg-sky-100 hover:text-sky-900"
+          >
+            {tool}
+            <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+          </a>
+        ) : (
+          <span
+            key={`${tool}_${idx}`}
+            className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+          >
+            {tool}
+          </span>
+        );
+      })}
+    </span>
+  );
 }
 
 export function ToolPicker({
@@ -341,6 +443,9 @@ export function ToolPicker({
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newTool, setNewTool] = useState("");
+  const [newToolUrl, setNewToolUrl] = useState("");
+  const [editingLinkTool, setEditingLinkTool] = useState<string | null>(null);
+  const [draftLinkUrl, setDraftLinkUrl] = useState("");
   const [saving, setSaving] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -349,6 +454,7 @@ export function ToolPicker({
       if (ref.current && !ref.current.contains(e.target as Node)) {
         setOpen(false);
         setAdding(false);
+        setEditingLinkTool(null);
       }
     };
     document.addEventListener("mousedown", onDocClick);
@@ -369,12 +475,24 @@ export function ToolPicker({
     if (!newTool.trim()) return;
     setSaving(true);
     try {
-      const saved = await onAddTool(newTool.trim());
+      const saved = await onAddTool(newTool.trim(), newToolUrl.trim() || undefined);
       if (!selectedTools.includes(saved)) {
         onChange([...selectedTools, saved]);
       }
       setNewTool("");
+      setNewToolUrl("");
       setAdding(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveInlineLink(toolName: string) {
+    setSaving(true);
+    try {
+      await saveCompanyToolLink(company, toolName, draftLinkUrl);
+      setEditingLinkTool(null);
+      setDraftLinkUrl("");
     } finally {
       setSaving(false);
     }
@@ -401,8 +519,8 @@ export function ToolPicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 z-50 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
-          <div className="max-h-44 space-y-0.5 overflow-y-auto">
+        <div className="absolute left-0 z-50 mt-1 w-72 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+          <div className="max-h-52 space-y-0.5 overflow-y-auto">
             {selectedTools.length > 0 && (
               <button
                 type="button"
@@ -414,23 +532,83 @@ export function ToolPicker({
             )}
             {catalog.map((t) => {
               const active = selectedTools.includes(t);
+              const existingUrl = resolveToolUrl(company, t);
+              const isEditingThis = editingLinkTool === t;
               return (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => toggleTool(t)}
-                  className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs ${
-                    active
-                      ? "bg-indigo-50 font-semibold text-indigo-900"
-                      : "text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    <Wrench className="h-3 w-3 text-slate-400" />
-                    {t}
-                  </span>
-                  {active && <Check className="h-3.5 w-3.5 text-indigo-600" />}
-                </button>
+                <div key={t} className="rounded-lg">
+                  <div
+                    className={`flex w-full items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-left text-xs ${
+                      active
+                        ? "bg-indigo-50 font-semibold text-indigo-900"
+                        : "text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleTool(t)}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    >
+                      <Wrench className="h-3 w-3 shrink-0 text-slate-400" />
+                      <span className="truncate">{t}</span>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {existingUrl && (
+                        <a
+                          href={existingUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title={`Open ${t} (${existingUrl})`}
+                          className="rounded p-0.5 text-sky-600 hover:bg-sky-100"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isEditingThis) {
+                            setEditingLinkTool(null);
+                          } else {
+                            setEditingLinkTool(t);
+                            setDraftLinkUrl(existingUrl ?? "");
+                          }
+                        }}
+                        title={existingUrl ? "Edit tool link" : "Add link to tool"}
+                        className={`rounded p-0.5 transition ${
+                          existingUrl
+                            ? "text-sky-600 hover:bg-sky-100"
+                            : "text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                        }`}
+                      >
+                        <Link2 className="h-3 w-3" />
+                      </button>
+                      {active && (
+                        <Check className="h-3.5 w-3.5 text-indigo-600" />
+                      )}
+                    </div>
+                  </div>
+                  {isEditingThis && (
+                    <div className="mt-1 mb-1 flex items-center gap-1 rounded-lg bg-slate-50 p-1.5">
+                      <input
+                        type="text"
+                        value={draftLinkUrl}
+                        onChange={(e) => setDraftLinkUrl(e.target.value)}
+                        placeholder="https://app.example.com"
+                        className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleSaveInlineLink(t)}
+                        className="rounded bg-sky-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -446,22 +624,42 @@ export function ToolPicker({
                 Add Tool to Company Catalog
               </button>
             ) : (
-              <div className="flex gap-1">
+              <div className="space-y-1.5 rounded-lg bg-slate-50 p-2">
                 <input
                   type="text"
                   value={newTool}
                   onChange={(e) => setNewTool(e.target.value)}
-                  placeholder="e.g., Notion, Descript"
-                  className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1 text-xs"
+                  placeholder="Tool name (e.g., Notion, Descript)"
+                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                 />
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleAdd()}
-                  className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  Add
-                </button>
+                <input
+                  type="text"
+                  value={newToolUrl}
+                  onChange={(e) => setNewToolUrl(e.target.value)}
+                  placeholder="Link / URL (optional, e.g., https://notion.so)"
+                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                />
+                <div className="flex justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdding(false);
+                      setNewTool("");
+                      setNewToolUrl("");
+                    }}
+                    className="rounded px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-200"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleAdd()}
+                    className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    Add
+                  </button>
+                </div>
               </div>
             )}
           </div>

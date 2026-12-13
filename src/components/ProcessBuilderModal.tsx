@@ -42,7 +42,7 @@ interface ProcessBuilderModalProps {
     email?: string;
     asCollaborator: boolean;
   }) => Promise<string>;
-  onAddTool: (toolName: string) => Promise<string>;
+  onAddTool: (toolName: string, toolUrl?: string) => Promise<string>;
   onSave: (process: ProcessDoc) => Promise<void>;
   onClose: () => void;
 }
@@ -356,12 +356,14 @@ export function ProcessBuilderModal({
               >
                 <option value="on-demand">On Demand (No Recurrence)</option>
                 <option value="daily">Daily</option>
+                <option value="weekdays">Weekdays (Mon–Fri)</option>
                 <option value="weekly">Weekly</option>
                 <option value="monthly">Monthly</option>
                 <option value="quarterly">Quarterly</option>
               </select>
 
               {schedule.frequency !== "on-demand" &&
+                schedule.frequency !== "weekdays" &&
                 schedule.frequency !== "quarterly" && (
                   <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
                     Every

@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CompanyDoc,
   ProcessDoc,
   ProcessRunDoc,
   ProcessTaskTemplate,
@@ -32,9 +33,11 @@ import type {
   TaskRunState,
 } from "../types/process";
 import { addDaysISO, formatShortDate, generateId, todayISO } from "../utils/dates";
+import { resolveToolUrl, ToolBadgeList } from "./ProcessPickers";
 import { ProcessRunGraphSvg } from "./ProcessRunGraphSvg";
 
 interface ProcessRunViewProps {
+  company: CompanyDoc;
   companyName: string;
   process: ProcessDoc;
   run: ProcessRunDoc;
@@ -63,6 +66,7 @@ function formatOffsetBadge(offset: number): string {
 }
 
 export function ProcessRunView({
+  company,
   companyName,
   process,
   run,
@@ -721,7 +725,23 @@ export function ProcessRunView({
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                   <h4 className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
                     <Wrench className="h-4 w-4 text-indigo-600" />
-                    {toolName}
+                    {(() => {
+                      const toolUrl = resolveToolUrl(company, toolName);
+                      return toolUrl ? (
+                        <a
+                          href={toolUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Open ${toolName} (${toolUrl})`}
+                          className="inline-flex items-center gap-1 text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900"
+                        >
+                          {toolName}
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      ) : (
+                        toolName
+                      );
+                    })()}
                   </h4>
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
                     {doneCount}/{items.length} done
@@ -816,9 +836,20 @@ export function ProcessRunView({
                     <h3 className="text-sm font-bold text-slate-900">
                       {stream.name}
                     </h3>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Owner: <strong>{stream.ownerName || "Unassigned"}</strong>
-                      {stream.tool ? ` · Tool: ${stream.tool}` : ""}
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-slate-500">
+                      <span>
+                        Owner: <strong>{stream.ownerName || "Unassigned"}</strong>
+                      </span>
+                      {stream.tool && (
+                        <>
+                          <span>· Tool:</span>
+                          <ToolBadgeList
+                            company={company}
+                            toolText={stream.tool}
+                            variant="inline"
+                          />
+                        </>
+                      )}
                     </p>
                   </div>
                   <div
@@ -1047,11 +1078,22 @@ export function ProcessRunView({
                                 {task.title}
                               </span>
                               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                                <span>
-                                  {task.ownerName}
-                                  {task.tool ? ` · ${task.tool}` : ""} ·{" "}
-                                  {formatShortDate(taskDate)} (
-                                  {formatOffsetBadge(task.dayOffset)})
+                                <span className="inline-flex flex-wrap items-center gap-1">
+                                  <span>{task.ownerName}</span>
+                                  {task.tool && (
+                                    <>
+                                      <span>·</span>
+                                      <ToolBadgeList
+                                        company={company}
+                                        toolText={task.tool}
+                                        variant="inline"
+                                      />
+                                    </>
+                                  )}
+                                  <span>
+                                    · {formatShortDate(taskDate)} (
+                                    {formatOffsetBadge(task.dayOffset)})
+                                  </span>
                                 </span>
                                 {task.instructions && (
                                   <span className="inline-flex items-center gap-0.5 rounded bg-slate-200/70 px-1.5 py-0.2 text-[10px] font-medium text-slate-600">

@@ -7,6 +7,7 @@ export type ProcessStatus =
 export type CadenceFrequency =
   | "on-demand"
   | "daily"
+  | "weekdays"
   | "weekly"
   | "monthly"
   | "quarterly";
@@ -44,6 +45,7 @@ export interface CompanyDoc {
   memberEmails: string[];
   members: CompanyMember[];
   tools?: string[];
+  toolLinks?: Record<string, string>;
 }
 
 export interface ImprovementFlag {

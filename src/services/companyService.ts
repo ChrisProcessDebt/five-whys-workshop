@@ -295,22 +295,61 @@ export async function addCompanyPerson(
   return newMember;
 }
 
+export function normalizeToolUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
 export async function addCompanyTool(
   company: CompanyDoc,
-  toolName: string
+  toolName: string,
+  toolUrl?: string
 ): Promise<string> {
   const clean = toolName.trim();
   if (!clean) throw new Error("Tool name cannot be empty.");
   const current = company.tools?.length ? company.tools : DEFAULT_COMPANY_TOOLS;
-  if (current.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-    return (
-      current.find((t) => t.toLowerCase() === clean.toLowerCase()) ?? clean
-    );
+  const existing = current.find((t) => t.toLowerCase() === clean.toLowerCase());
+  const finalName = existing ?? clean;
+  const normalizedUrl = normalizeToolUrl(toolUrl);
+
+  const updates: Record<string, unknown> = {};
+  if (!existing) {
+    updates.tools = [...current, finalName];
+  }
+  if (normalizedUrl) {
+    updates.toolLinks = {
+      ...(company.toolLinks ?? {}),
+      [finalName]: normalizedUrl,
+    };
+  }
+  if (Object.keys(updates).length > 0) {
+    await updateDoc(doc(db, "companies", company.id), updates);
+  }
+  return finalName;
+}
+
+export async function saveCompanyToolLink(
+  company: CompanyDoc,
+  toolName: string,
+  toolUrl: string
+): Promise<void> {
+  const clean = toolName.trim();
+  if (!clean) return;
+  const normalizedUrl = normalizeToolUrl(toolUrl);
+  const nextLinks: Record<string, string> = { ...(company.toolLinks ?? {}) };
+  for (const k of Object.keys(nextLinks)) {
+    if (k.toLowerCase() === clean.toLowerCase()) {
+      delete nextLinks[k];
+    }
+  }
+  if (normalizedUrl) {
+    nextLinks[clean] = normalizedUrl;
   }
   await updateDoc(doc(db, "companies", company.id), {
-    tools: [...current, clean],
+    toolLinks: nextLinks,
   });
-  return clean;
 }
 
 export async function inviteCollaborator(

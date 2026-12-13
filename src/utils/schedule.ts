@@ -51,6 +51,8 @@ export function formatScheduleSummary(schedule?: ProcessSchedule): string {
       return "On Demand";
     case "daily":
       return interval === 1 ? "Every day" : `Every ${interval} days`;
+    case "weekdays":
+      return "Every weekday (Mon–Fri)";
     case "weekly": {
       const dayName = WEEKDAY_NAMES[schedule.dayOfWeek ?? 2] ?? "Tuesday";
       return interval === 1
@@ -118,6 +120,18 @@ export function getNextScheduledDates(
     for (let i = 0; i < count; i++) {
       dates.push(toIsoUtc(cursor));
       cursor.setUTCDate(cursor.getUTCDate() + interval);
+    }
+    return dates;
+  }
+
+  if (schedule.frequency === "weekdays") {
+    const cursor = new Date(start.getTime());
+    while (dates.length < count) {
+      const dow = cursor.getUTCDay();
+      if (dow >= 1 && dow <= 5) {
+        dates.push(toIsoUtc(cursor));
+      }
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
     }
     return dates;
   }
