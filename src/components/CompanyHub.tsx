@@ -5,8 +5,10 @@ import {
   Building2,
   Calendar,
   CalendarPlus,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
   Edit3,
   FolderOpen,
   GitBranch,
@@ -379,18 +381,151 @@ export function CompanyHub({
     }
   }
 
+  // My Open Tasks across all live process runs (only tasks owned by logged-in user)
+  const myOwnedTasks = useMemo(() => {
+    const meLower = userDisplayName.toLowerCase();
+    const firstWord = meLower.split(" ")[0];
+    const emailLower = (user.email ?? "").toLowerCase();
+    const isMe = (ownerStr?: string) => {
+      if (!ownerStr) return false;
+      const lower = ownerStr.toLowerCase();
+      return (
+        lower.includes(meLower) ||
+        (firstWord.length >= 3 && lower.includes(firstWord)) ||
+        (emailLower !== "" && lower.includes(emailLower))
+      );
+    };
+
+    const items: Array<{
+      run: ProcessRunDoc;
+      process: ProcessDoc;
+      streamId: string;
+      streamName: string;
+      taskId: string;
+      title: string;
+      tool: string;
+      dueDate: string;
+      completed: boolean;
+    }> = [];
+
+    for (const r of runs) {
+      if (r.status === "Completed") continue;
+      const proc = processes.find((p) => p.id === r.processId);
+      if (!proc || proc.status === "Archived") continue;
+      for (const s of proc.streams) {
+        for (const t of s.tasks) {
+          if (!isMe(t.ownerName || s.ownerName)) continue;
+          const completed = Boolean(r.streamStates[s.id]?.tasks[t.id]?.completed);
+          items.push({
+            run: r,
+            process: proc,
+            streamId: s.id,
+            streamName: s.name,
+            taskId: t.id,
+            title: t.title,
+            tool: t.tool || s.tool,
+            dueDate: addDaysISO(r.launchDate, t.dayOffset),
+            completed,
+          });
+        }
+      }
+    }
+
+    return items.sort((a, b) => {
+      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      return a.dueDate.localeCompare(b.dueDate);
+    });
+  }, [runs, processes, userDisplayName, user.email]);
+
+  async function handleToggleHubTask(item: (typeof myOwnedTasks)[number]) {
+    const { run: targetRun, process: proc, streamId, taskId } = item;
+    const stream = proc.streams.find((s) => s.id === streamId);
+    if (!stream) return;
+    const currState = targetRun.streamStates[streamId] ?? {
+      status: "In Progress" as const,
+      tasks: {},
+    };
+    const prevTask = currState.tasks[taskId] ?? { completed: false };
+    const nextCompleted = !prevTask.completed;
+
+    const nextTasks = {
+      ...currState.tasks,
+      [taskId]: nextCompleted
+        ? {
+            completed: true,
+            completedBy: userDisplayName,
+            completedAt: new Date().toISOString(),
+            ...(prevTask.checklistDone
+              ? { checklistDone: prevTask.checklistDone }
+              : {}),
+          }
+        : {
+            completed: false,
+            ...(prevTask.checklistDone
+              ? { checklistDone: prevTask.checklistDone }
+              : {}),
+          },
+    };
+
+    const allDone =
+      stream.tasks.length > 0 &&
+      stream.tasks.every((t) => nextTasks[t.id]?.completed);
+    const hasDependents = proc.streams.some(
+      (other) => other.dependsOnStreamId === stream.id
+    );
+    const needsApproval = stream.requiresApproval || hasDependents;
+    const nextStreamStatus = allDone
+      ? needsApproval
+        ? ("Awaiting Approval" as const)
+        : ("Completed" as const)
+      : ("In Progress" as const);
+
+    const nextStreamStates = {
+      ...targetRun.streamStates,
+      [streamId]: {
+        status: nextStreamStatus,
+        tasks: nextTasks,
+        ...(currState.note ? { note: currState.note } : {}),
+      },
+    };
+
+    const allStatuses = proc.streams.map(
+      (s) => nextStreamStates[s.id]?.status ?? "Pending"
+    );
+    const nextRunStatus = allStatuses.every((st) => st === "Completed")
+      ? ("Completed" as const)
+      : allStatuses.some((st) => st === "Awaiting Approval")
+        ? ("Awaiting Approval" as const)
+        : ("In Progress" as const);
+
+    await updateProcessRun(activeCompanyId, {
+      ...targetRun,
+      status: nextRunStatus,
+      streamStates: nextStreamStates,
+    });
+  }
+
   const activeRun = runs.find((r) => r.id === selectedRunId) ?? null;
   const activeRunProcess = activeRun
     ? processes.find((p) => p.id === activeRun.processId) ?? null
     : null;
 
   if (activeRun && activeRunProcess && company) {
+    const matchingTree = processRunTrees.find(
+      (t) => t.process.id === activeRunProcess.id
+    );
     return (
       <ProcessRunView
         companyName={company.name}
         process={activeRunProcess}
         run={activeRun}
+        siblingRuns={matchingTree?.runs ?? [activeRun]}
+        nextOpenDate={matchingTree?.nextOpenDate ?? null}
         currentUserLabel={userDisplayName}
+        onSelectRun={(runId) => setSelectedRunId(runId)}
+        onStartNextOpen={(launchDate) =>
+          void handleStartUpcomingEarly(activeRunProcess, launchDate)
+        }
         onUpdateRun={(updated) => updateProcessRun(activeCompanyId, updated)}
         onUpdateProcess={(updated) => saveProcessDoc(activeCompanyId, updated)}
         onBack={() => setSelectedRunId(null)}
@@ -603,6 +738,64 @@ export function CompanyHub({
             void handleStartUpcomingEarly(proc, launchDate)
           }
         />
+      )}
+
+      {/* My Tasks Panel (Tasks Only I Own across Active Runs) */}
+      {myOwnedTasks.length > 0 && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="mb-2.5 flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+              My Tasks ({myOwnedTasks.filter((t) => !t.completed).length} open ·{" "}
+              {userDisplayName})
+            </h2>
+          </div>
+          <ul className="divide-y divide-slate-100">
+            {myOwnedTasks.map((item) => (
+              <li
+                key={`${item.run.id}_${item.streamId}_${item.taskId}`}
+                className="flex flex-wrap items-center justify-between gap-2 py-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => void handleToggleHubTask(item)}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left hover:opacity-80"
+                >
+                  {item.completed ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <Circle className="h-4 w-4 shrink-0 text-slate-300" />
+                  )}
+                  <span
+                    className={`truncate text-xs font-semibold ${
+                      item.completed
+                        ? "text-slate-400 line-through"
+                        : "text-slate-800"
+                    }`}
+                  >
+                    {item.title}
+                  </span>
+                </button>
+                <div className="flex shrink-0 items-center gap-2 text-[11px]">
+                  {item.tool && (
+                    <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
+                      {item.tool}
+                    </span>
+                  )}
+                  <span className="font-mono font-semibold text-slate-500">
+                    Due {formatShortDate(item.dueDate)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRunId(item.run.id)}
+                    className="rounded-lg bg-sky-50 px-2 py-0.5 font-semibold text-sky-700 hover:bg-sky-100"
+                  >
+                    {formatShortDate(item.run.launchDate)} Run →
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* Main Grid: Existing Processes (Blueprints) + Live Runs */}

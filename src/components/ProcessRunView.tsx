@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Circle,
   Edit3,
@@ -17,6 +18,7 @@ import {
   ShieldCheck,
   Square,
   Trash2,
+  User,
   Wrench,
   X,
 } from "lucide-react";
@@ -36,7 +38,11 @@ interface ProcessRunViewProps {
   companyName: string;
   process: ProcessDoc;
   run: ProcessRunDoc;
+  siblingRuns: ProcessRunDoc[];
+  nextOpenDate: string | null;
   currentUserLabel: string;
+  onSelectRun: (runId: string) => void;
+  onStartNextOpen: (launchDate: string) => void;
   onUpdateRun: (updated: ProcessRunDoc) => Promise<void>;
   onUpdateProcess: (updated: ProcessDoc) => Promise<void>;
   onBack: () => void;
@@ -60,7 +66,11 @@ export function ProcessRunView({
   companyName,
   process,
   run,
+  siblingRuns,
+  nextOpenDate,
   currentUserLabel,
+  onSelectRun,
+  onStartNextOpen,
   onUpdateRun,
   onUpdateProcess,
   onBack,
@@ -68,6 +78,30 @@ export function ProcessRunView({
 }: ProcessRunViewProps) {
   const [selectedStreamId, setSelectedStreamId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"streams" | "by-tool">("streams");
+  const [onlyMyTasks, setOnlyMyTasks] = useState(false);
+
+  const sortedSiblings = useMemo(
+    () =>
+      [...siblingRuns].sort((a, b) => a.launchDate.localeCompare(b.launchDate)),
+    [siblingRuns]
+  );
+  const currentRunIdx = sortedSiblings.findIndex((r) => r.id === run.id);
+  const prevRun = currentRunIdx > 0 ? sortedSiblings[currentRunIdx - 1] : null;
+  const nextRun =
+    currentRunIdx >= 0 && currentRunIdx < sortedSiblings.length - 1
+      ? sortedSiblings[currentRunIdx + 1]
+      : null;
+
+  const isOwnedByMe = (ownerStr?: string) => {
+    if (!ownerStr) return false;
+    const meLower = currentUserLabel.toLowerCase();
+    const firstWord = meLower.split(" ")[0];
+    const lower = ownerStr.toLowerCase();
+    return (
+      lower.includes(meLower) ||
+      (firstWord.length >= 3 && lower.includes(firstWord))
+    );
+  };
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>(
     {}
   );
@@ -122,6 +156,8 @@ export function ProcessRunView({
         (stream.dependsOnStreamId ? "Pending" : "In Progress");
 
       for (const task of stream.tasks) {
+        const effectiveOwner = task.ownerName || stream.ownerName;
+        if (onlyMyTasks && !isOwnedByMe(effectiveOwner)) continue;
         const rawTools =
           task.tools && task.tools.length > 0
             ? task.tools
@@ -160,7 +196,7 @@ export function ProcessRunView({
     return Array.from(groups.entries()).sort((a, b) =>
       a[0].localeCompare(b[0])
     );
-  }, [process.streams, run.streamStates]);
+  }, [process.streams, run.streamStates, onlyMyTasks, currentUserLabel]);
 
   function recomputeRun(nextStates: Record<string, StreamRunState>): ProcessRunDoc {
     const resolved: Record<string, StreamRunState> = { ...nextStates };
@@ -544,14 +580,60 @@ export function ProcessRunView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onLaunchWorkshop}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
-        >
-          <Wrench className="h-3.5 w-3.5" />
-          Something Broken? Run 5-Whys Workshop
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Previous / Next Calendar Run Navigation */}
+          <div className="inline-flex items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold">
+            <button
+              type="button"
+              disabled={!prevRun}
+              onClick={() => prevRun && onSelectRun(prevRun.id)}
+              className="inline-flex items-center gap-1 border-r border-slate-200 px-2.5 py-2 text-slate-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
+              title={
+                prevRun
+                  ? `Previous: ${formatShortDate(prevRun.launchDate)}`
+                  : "No previous run"
+              }
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              {prevRun ? formatShortDate(prevRun.launchDate) : "Prev"}
+            </button>
+            {nextRun ? (
+              <button
+                type="button"
+                onClick={() => onSelectRun(nextRun.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-slate-700 hover:bg-white"
+                title={`Next: ${formatShortDate(nextRun.launchDate)}`}
+              >
+                {formatShortDate(nextRun.launchDate)}
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            ) : nextOpenDate ? (
+              <button
+                type="button"
+                onClick={() => onStartNextOpen(nextOpenDate)}
+                className="inline-flex items-center gap-1 bg-indigo-50 px-2.5 py-2 text-indigo-700 hover:bg-indigo-100"
+                title={`Start next scheduled run (${formatShortDate(nextOpenDate)})`}
+              >
+                Start {formatShortDate(nextOpenDate)}
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-2 text-slate-400">
+                Next
+                <ChevronRight className="h-3.5 w-3.5" />
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onLaunchWorkshop}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            Run 5-Whys Workshop
+          </button>
+        </div>
       </div>
 
       {/* Multi-Level Process Flow SVG Graph */}
@@ -564,14 +646,29 @@ export function ProcessRunView({
         onToggleTask={(sId, tId) => void toggleTask(sId, tId)}
       />
 
-      {/* View Switcher: By Workstream vs Batched by Tool */}
+      {/* View Switcher: Only My Tasks + By Workstream vs Batched by Tool */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
           {viewMode === "streams"
-            ? "Workstreams & Individual Roll-Up Tasks (Click any task to toggle or expand metadata)"
+            ? onlyMyTasks
+              ? `My Tasks Only (${currentUserLabel})`
+              : "Workstreams & Individual Roll-Up Tasks"
             : "Tasks Batched by Tool / Software"}
         </h3>
-        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOnlyMyTasks((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+              onlyMyTasks
+                ? "border-sky-600 bg-sky-600 text-white shadow-2xs"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            <User className="h-3.5 w-3.5" />
+            {onlyMyTasks ? "Showing My Tasks Only" : "Show My Tasks Only"}
+          </button>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold shadow-2xs">
           <button
             type="button"
             onClick={() => setViewMode("streams")}
@@ -596,6 +693,7 @@ export function ProcessRunView({
             <Wrench className="h-3.5 w-3.5" />
             Batch by Tool
           </button>
+        </div>
         </div>
       </div>
 
@@ -675,6 +773,13 @@ export function ProcessRunView({
             );
             const needsApproval = stream.requiresApproval || hasDependents;
             const isSelected = selectedStreamId === stream.id;
+
+            const visibleTasks = onlyMyTasks
+              ? stream.tasks.filter((t) =>
+                  isOwnedByMe(t.ownerName || stream.ownerName)
+                )
+              : stream.tasks;
+            if (onlyMyTasks && visibleTasks.length === 0) return null;
 
             return (
               <div
@@ -842,7 +947,7 @@ export function ProcessRunView({
                   className="mt-3 space-y-2 border-t border-slate-100 pt-3"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  {stream.tasks.map((task) => {
+                  {visibleTasks.map((task) => {
                     const tState = state.tasks[task.id] ?? { completed: false };
                     const taskDate = addDaysISO(run.launchDate, task.dayOffset);
                     const hasMeta = Boolean(
@@ -855,7 +960,14 @@ export function ProcessRunView({
                       (_, idx) => tState.checklistDone?.[String(idx)]
                     ).length;
 
-                    return (
+                    const visibleTasks = onlyMyTasks
+              ? stream.tasks.filter((t) =>
+                  isOwnedByMe(t.ownerName || stream.ownerName)
+                )
+              : stream.tasks;
+            if (onlyMyTasks && visibleTasks.length === 0) return null;
+
+            return (
                       <li
                         key={task.id}
                         className="rounded-xl border border-slate-100 bg-slate-50/50 p-2"
@@ -1032,7 +1144,14 @@ export function ProcessRunView({
                                   const checked = Boolean(
                                     tState.checklistDone?.[String(idx)]
                                   );
-                                  return (
+                                  const visibleTasks = onlyMyTasks
+              ? stream.tasks.filter((t) =>
+                  isOwnedByMe(t.ownerName || stream.ownerName)
+                )
+              : stream.tasks;
+            if (onlyMyTasks && visibleTasks.length === 0) return null;
+
+            return (
                                     <li key={idx}>
                                       <button
                                         type="button"

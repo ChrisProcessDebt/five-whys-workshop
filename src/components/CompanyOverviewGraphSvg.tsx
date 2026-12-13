@@ -23,11 +23,11 @@ interface HoverInfo {
   color: string;
 }
 
-const COMPANY_Y = 58;
-const FIRST_LANE_Y = 104;
-const LANE_GAP = 26; // Dense & scalable for dozens/hundreds of processes
-const LEFT_PAD = 42;
-const RIGHT_PAD = 48;
+const COMPANY_Y = 36;
+const FIRST_LANE_Y = 60;
+const LANE_GAP = 16; // Ultra-tight for scaling to dozens/hundreds of processes
+const LEFT_PAD = 16;
+const RIGHT_PAD = 24;
 
 const LANE_COLORS = [
   "#0284c7",
@@ -40,7 +40,7 @@ const LANE_COLORS = [
 ];
 
 function cubicCurve(x1: number, y1: number, x2: number, y2: number): string {
-  const dx = Math.max(16, (x2 - x1) * 0.5);
+  const dx = Math.max(12, (x2 - x1) * 0.5);
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 
@@ -81,19 +81,19 @@ export function CompanyOverviewGraphSvg({
       }
     }
     dates.sort();
-    const minD = addDaysISO(dates[0], -2);
-    const maxD = addDaysISO(dates[dates.length - 1], 4);
+    const minD = addDaysISO(dates[0], -1);
+    const maxD = addDaysISO(dates[dates.length - 1], 2);
     return {
       startDate: minD,
-      totalDays: Math.max(21, diffDays(minD, maxD)),
+      totalDays: Math.max(18, diffDays(minD, maxD)),
     };
   }, [trees, today]);
 
-  const pxPerDay = 30;
+  const pxPerDay = 26;
   const svgWidth = Math.max(880, LEFT_PAD + totalDays * pxPerDay + RIGHT_PAD);
   const svgHeight = Math.max(
-    140,
-    FIRST_LANE_Y + Math.max(1, trees.length) * LANE_GAP + 18
+    90,
+    FIRST_LANE_Y + Math.max(1, trees.length) * LANE_GAP + 14
   );
 
   const dateToX = (iso: string) =>
@@ -117,21 +117,21 @@ export function CompanyOverviewGraphSvg({
   if (trees.length === 0) return null;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-      <div className="mb-2.5 flex min-h-[38px] flex-wrap items-center justify-between gap-2">
+    <section className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
+      <div className="mb-2 flex min-h-[28px] flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Layers className="h-4 w-4 text-sky-600" />
-          <h2 className="text-sm font-bold text-slate-900">
+          <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
             {companyName} Main Line ({trees.length} process
             {trees.length === 1 ? "" : "es"})
           </h2>
         </div>
 
-        {/* Live Hover Readout Bar (Zero Clutter on the Graph Lines) */}
+        {/* Live Hover Readout Pill */}
         {hoverInfo ? (
-          <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs">
+          <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-0.5 text-xs">
             <span
-              className="h-2.5 w-2.5 rounded-full"
+              className="h-2 w-2 rounded-full"
               style={{ backgroundColor: hoverInfo.color }}
             />
             <strong className="text-slate-900">{hoverInfo.title}</strong>
@@ -141,37 +141,36 @@ export function CompanyOverviewGraphSvg({
             </span>
           </div>
         ) : (
-          <span className="text-xs text-slate-400">
-            Hover any line or node to inspect · Click a node to open or start
-            early
+          <span className="text-[11px] text-slate-400">
+            Hover any line or node to see progress · Click to open
           </span>
         )}
       </div>
 
-      <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-slate-50/70">
+      <div className="max-h-56 overflow-auto rounded-xl border border-slate-200 bg-slate-50/70">
         <svg
           width={svgWidth}
           height={svgHeight}
           className="block select-none"
           role="img"
-          aria-label="Scalable Company Main Line Process Diagram"
+          aria-label="Compact Company Main Line Process Diagram"
         >
           {/* Calendar Grid */}
           {dateTicks.map((tick) => (
             <g key={tick.iso}>
               <line
                 x1={tick.x}
-                y1={24}
+                y1={18}
                 x2={tick.x}
-                y2={svgHeight - 8}
+                y2={svgHeight - 6}
                 stroke="#e2e8f0"
                 strokeWidth={1}
               />
               <text
                 x={tick.x}
-                y={16}
+                y={13}
                 textAnchor="middle"
-                fontSize={9.5}
+                fontSize={9}
                 fontWeight={600}
                 fill="#94a3b8"
               >
@@ -183,22 +182,22 @@ export function CompanyOverviewGraphSvg({
           {/* TODAY Line */}
           <line
             x1={todayX}
-            y1={22}
+            y1={16}
             x2={todayX}
-            y2={svgHeight - 8}
+            y2={svgHeight - 6}
             stroke="#ea580c"
-            strokeWidth={1.5}
-            strokeDasharray="4 3"
+            strokeWidth={1.4}
+            strokeDasharray="3 3"
           />
 
-          {/* LEVEL 0: Clean Company Main Line */}
+          {/* LEVEL 0: Clean Company Main Line (no left-hand identifier) */}
           <line
-            x1={16}
+            x1={8}
             y1={COMPANY_Y}
-            x2={svgWidth - 16}
+            x2={svgWidth - 8}
             y2={COMPANY_Y}
             stroke="#0f172a"
-            strokeWidth={4}
+            strokeWidth={3.5}
             strokeLinecap="round"
             onMouseEnter={() =>
               setHoverInfo({
@@ -210,46 +209,30 @@ export function CompanyOverviewGraphSvg({
             }
             onMouseLeave={() => setHoverInfo(null)}
           />
-          <circle cx={18} cy={COMPANY_Y} r={5} fill="#0f172a" />
 
-          {/* LEVEL 1: Compact Process Lines + Interactive Hover Nodes */}
+          {/* LEVEL 1: Ultra-Tight Process Lines with Completion Progress Overlay */}
           {trees.map(({ process: proc, runs: procRuns, nextOpenDate }, idx) => {
             const laneY = FIRST_LANE_Y + idx * LANE_GAP;
             const baseColor = LANE_COLORS[idx % LANE_COLORS.length];
             const span = getProcessOffsetSpan(proc);
+            const totalTasks = proc.streams.reduce(
+              (sum, s) => sum + s.tasks.length,
+              0
+            );
 
             return (
               <g key={proc.id}>
-                {/* Minimal left dot indicator (hover reveals process name) */}
-                <circle
-                  cx={18}
-                  cy={laneY}
-                  r={4}
-                  fill={baseColor}
-                  className="cursor-pointer"
-                  onMouseEnter={() =>
-                    setHoverInfo({
-                      title: proc.name,
-                      subtitle: `Owner: ${proc.ownerName} · ${proc.cadence}`,
-                      badge: `${procRuns.length} live`,
-                      color: baseColor,
-                    })
-                  }
-                  onMouseLeave={() => setHoverInfo(null)}
-                />
-
-                {/* Active & Completed Process Runs */}
                 {procRuns.map((run) => {
                   const runStartIso = addDaysISO(run.launchDate, span.min);
                   const runEndIso = addDaysISO(run.launchDate, span.max);
-                  const forkX = Math.max(LEFT_PAD, dateToX(runStartIso) - 18);
-                  const bodyStartX = Math.max(forkX + 14, dateToX(runStartIso));
+                  const forkX = Math.max(LEFT_PAD, dateToX(runStartIso) - 14);
+                  const bodyStartX = Math.max(forkX + 10, dateToX(runStartIso));
                   const launchX = dateToX(run.launchDate);
                   const bodyEndX = Math.max(
-                    bodyStartX + 28,
+                    bodyStartX + 24,
                     dateToX(runEndIso)
                   );
-                  const rejoinX = bodyEndX + 18;
+                  const rejoinX = bodyEndX + 14;
 
                   const isCompleted = run.status === "Completed";
                   const isAwaiting = run.status === "Awaiting Approval";
@@ -259,13 +242,26 @@ export function CompanyOverviewGraphSvg({
                       ? "#9333ea"
                       : baseColor;
 
-                  const doneStreams = proc.streams.filter(
-                    (s) => run.streamStates[s.id]?.status === "Completed"
-                  ).length;
+                  const doneTasks = proc.streams.reduce(
+                    (sum, s) =>
+                      sum +
+                      s.tasks.filter(
+                        (t) => run.streamStates[s.id]?.tasks[t.id]?.completed
+                      ).length,
+                    0
+                  );
+                  const pct =
+                    totalTasks > 0
+                      ? Math.round((doneTasks / totalTasks) * 100)
+                      : isCompleted
+                        ? 100
+                        : 0;
+                  const progressEndX =
+                    bodyStartX + ((bodyEndX - bodyStartX) * pct) / 100;
 
                   const infoPayload: HoverInfo = {
                     title: `${proc.name} (${formatShortDate(run.launchDate)})`,
-                    subtitle: `${doneStreams}/${proc.streams.length} streams · Owner: ${proc.ownerName}`,
+                    subtitle: `${pct}% complete (${doneTasks}/${totalTasks} tasks) · ${proc.ownerName}`,
                     badge: run.status,
                     color: stroke,
                   };
@@ -282,49 +278,52 @@ export function CompanyOverviewGraphSvg({
                         d={cubicCurve(forkX, COMPANY_Y, bodyStartX, laneY)}
                         fill="none"
                         stroke={stroke}
-                        strokeWidth={2.5}
+                        strokeWidth={2}
                         strokeLinecap="round"
                       />
+                      {/* Remaining track background */}
                       <line
                         x1={bodyStartX}
                         y1={laneY}
                         x2={bodyEndX}
                         y2={laneY}
                         stroke={stroke}
+                        strokeOpacity={0.3}
                         strokeWidth={3}
                         strokeLinecap="round"
                       />
+                      {/* Completed progress fill along the line */}
+                      {pct > 0 && (
+                        <line
+                          x1={bodyStartX}
+                          y1={laneY}
+                          x2={progressEndX}
+                          y2={laneY}
+                          stroke={isCompleted ? "#10b981" : stroke}
+                          strokeWidth={3.2}
+                          strokeLinecap="round"
+                        />
+                      )}
                       <path
                         d={cubicCurve(bodyEndX, laneY, rejoinX, COMPANY_Y)}
                         fill="none"
                         stroke={isCompleted ? "#10b981" : "#cbd5e1"}
-                        strokeWidth={isCompleted ? 2.5 : 1.5}
-                        strokeDasharray={isCompleted ? undefined : "4 3"}
+                        strokeWidth={isCompleted ? 2 : 1.3}
+                        strokeDasharray={isCompleted ? undefined : "3 3"}
                         strokeLinecap="round"
                       />
                       <circle
                         cx={launchX}
                         cy={laneY}
-                        r={5.5}
+                        r={4.5}
                         fill={stroke}
                         stroke="#ffffff"
-                        strokeWidth={1.8}
+                        strokeWidth={1.5}
                       />
-                      {isCompleted && (
-                        <circle
-                          cx={rejoinX}
-                          cy={COMPANY_Y}
-                          r={4.5}
-                          fill="#10b981"
-                          stroke="#ffffff"
-                          strokeWidth={1.5}
-                        />
-                      )}
                     </g>
                   );
                 })}
 
-                {/* Single Next Open Scheduled Node (Hover to inspect, click to start early) */}
                 {nextOpenDate && (
                   <g
                     className="cursor-pointer"
@@ -332,7 +331,7 @@ export function CompanyOverviewGraphSvg({
                     onMouseEnter={() =>
                       setHoverInfo({
                         title: `${proc.name} — Next Open (${formatShortDate(nextOpenDate)})`,
-                        subtitle: `Click node to start early · ${proc.cadence}`,
+                        subtitle: `0% · Click to start early · ${proc.cadence}`,
                         badge: "Upcoming",
                         color: "#6366f1",
                       })
@@ -345,23 +344,23 @@ export function CompanyOverviewGraphSvg({
                         <>
                           <path
                             d={cubicCurve(
-                              Math.max(LEFT_PAD, nextX - 24),
+                              Math.max(LEFT_PAD, nextX - 18),
                               COMPANY_Y,
                               nextX,
                               laneY
                             )}
                             fill="none"
                             stroke="#a5b4fc"
-                            strokeWidth={1.6}
+                            strokeWidth={1.4}
                             strokeDasharray="3 3"
                           />
                           <circle
                             cx={nextX}
                             cy={laneY}
-                            r={5}
+                            r={4.2}
                             fill="#ffffff"
                             stroke="#6366f1"
-                            strokeWidth={2}
+                            strokeWidth={1.8}
                           />
                         </>
                       );
