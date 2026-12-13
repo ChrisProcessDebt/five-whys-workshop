@@ -16,6 +16,7 @@ import {
   Link2,
   Play,
   Plus,
+  ShieldCheck,
   Sparkles,
   Trash2,
   UserPlus,
@@ -49,6 +50,10 @@ import { CompanyOverviewGraphSvg } from "./CompanyOverviewGraphSvg";
 import { ProcessBuilderModal } from "./ProcessBuilderModal";
 import { resolveToolUrl, ToolBadgeList } from "./ProcessPickers";
 import { ProcessRunView } from "./ProcessRunView";
+import {
+  getUpstreamStreams,
+  UpstreamApprovalModal,
+} from "./UpstreamApprovalModal";
 
 interface CompanyHubProps {
   user: User;
@@ -91,6 +96,13 @@ export function CompanyHub({
   const [newToolUrl, setNewToolUrl] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [showCompletedMyTasks, setShowCompletedMyTasks] = useState(false);
+  const [approvalModalTarget, setApprovalModalTarget] = useState<{
+    runId: string;
+    processId: string;
+    streamId: string;
+    taskId: string | null;
+    title: string;
+  } | null>(null);
   const [taskScope, setTaskScope] = useState<"mine" | "all">("mine");
   const [onlyMine, setOnlyMine] = useState(false);
   const [collapsedTrees, setCollapsedTrees] = useState<Record<string, boolean>>(
@@ -461,6 +473,7 @@ export function CompanyHub({
       dueDate: string;
       completed: boolean;
       blockedByName: string | null;
+      waitingOnlyForApproval: boolean;
     }> = [];
 
     for (const r of runs) {
@@ -480,6 +493,21 @@ export function CompanyHub({
           prereq && !prereqDone && streamStatus === "Pending"
             ? prereq.name
             : null;
+
+        const upstream = getUpstreamStreams(proc, s.id);
+        const incompleteUpstream = upstream.filter(
+          (u) =>
+            (r.streamStates[u.id]?.status ??
+              (u.dependsOnStreamId ? "Pending" : "In Progress")) !== "Completed"
+        );
+        const upstreamOnlyAwaitingApproval =
+          incompleteUpstream.length > 0 &&
+          incompleteUpstream.every(
+            (u) => r.streamStates[u.id]?.status === "Awaiting Approval"
+          );
+        const waitingOnlyForApproval =
+          streamStatus === "Awaiting Approval" ||
+          (blockedByName !== null && upstreamOnlyAwaitingApproval);
 
         const streamOwner =
           s.ownerName?.trim() || (s.ownerNames ?? []).join(", ").trim();
@@ -502,6 +530,7 @@ export function CompanyHub({
             dueDate: addDaysISO(r.launchDate, s.dayOffset),
             completed: streamStatus === "Completed",
             blockedByName,
+            waitingOnlyForApproval,
           });
           continue;
         }
@@ -528,6 +557,7 @@ export function CompanyHub({
             dueDate: addDaysISO(r.launchDate, t.dayOffset),
             completed,
             blockedByName,
+            waitingOnlyForApproval,
           });
         }
       }
@@ -706,9 +736,14 @@ export function CompanyHub({
         a.run.launchDate.localeCompare(b.run.launchDate)
       );
       const openInstances = sortedInstances.filter((i) => !i.completed);
+      const anyReadyForApproval = openInstances.some(
+        (i) => i.waitingOnlyForApproval
+      );
       const allOpenBlocked =
         openInstances.length > 0 &&
-        openInstances.every((i) => i.blockedByName !== null);
+        openInstances.every(
+          (i) => i.blockedByName !== null && !i.waitingOnlyForApproval
+        );
       const firstBlocker =
         openInstances.find((i) => i.blockedByName)?.blockedByName ?? null;
       return {
@@ -716,6 +751,7 @@ export function CompanyHub({
         instances: sortedInstances,
         openInstances,
         allCompleted: sortedInstances.every((i) => i.completed),
+        anyReadyForApproval,
         allOpenBlocked,
         firstBlocker,
       };
@@ -1261,10 +1297,18 @@ export function CompanyHub({
                                     : ""}
                                   Next due {formatShortDate(group.earliestDue)}
                                 </span>
-                                {group.allOpenBlocked && group.firstBlocker && (
-                                  <span className="rounded bg-slate-200/70 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600">
-                                    Waiting on: {group.firstBlocker}
+                                {group.anyReadyForApproval ? (
+                                  <span className="inline-flex items-center gap-1 rounded bg-blue-100 px-1.5 py-0.2 text-[10px] font-bold text-blue-800">
+                                    <ShieldCheck className="h-2.5 w-2.5" />
+                                    Ready for Approval
                                   </span>
+                                ) : (
+                                  group.allOpenBlocked &&
+                                  group.firstBlocker && (
+                                    <span className="rounded bg-slate-200/70 px-1.5 py-0.2 text-[10px] font-semibold text-slate-600">
+                                      Waiting on: {group.firstBlocker}
+                                    </span>
+                                  )
                                 )}
                               </div>
                             </div>
@@ -1278,8 +1322,11 @@ export function CompanyHub({
                                 />
                               )}
                               {group.instances.map((inst) => {
+                                const readyApproval =
+                                  !inst.completed && inst.waitingOnlyForApproval;
                                 const blocked =
                                   !inst.completed &&
+                                  !readyApproval &&
                                   inst.blockedByName !== null;
                                 return (
                                   <div
@@ -1287,31 +1334,46 @@ export function CompanyHub({
                                     className={`inline-flex items-center overflow-hidden rounded-lg border text-[11px] font-semibold ${
                                       inst.completed
                                         ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                        : blocked
-                                          ? "border-slate-200 bg-slate-100 text-slate-400"
-                                          : "border-sky-200 bg-sky-50 text-sky-800"
+                                        : readyApproval
+                                          ? "border-blue-400 bg-blue-600 text-white shadow-2xs"
+                                          : blocked
+                                            ? "border-slate-200 bg-slate-100 text-slate-500 hover:border-slate-300"
+                                            : "border-sky-200 bg-sky-50 text-sky-800"
                                     }`}
                                   >
                                     <button
                                       type="button"
-                                      disabled={blocked}
-                                      onClick={() =>
-                                        void handleToggleHubTask(inst)
-                                      }
+                                      onClick={() => {
+                                        if (readyApproval || blocked) {
+                                          setApprovalModalTarget({
+                                            runId: inst.run.id,
+                                            processId: inst.process.id,
+                                            streamId: inst.streamId,
+                                            taskId: inst.taskId,
+                                            title: inst.title,
+                                          });
+                                        } else {
+                                          void handleToggleHubTask(inst);
+                                        }
+                                      }}
                                       title={
-                                        blocked
-                                          ? `Waiting on prerequisite: ${inst.blockedByName}`
-                                          : `Toggle ${group.title} for ${formatShortDate(inst.run.launchDate)} run`
+                                        readyApproval
+                                          ? "Ready for Approval — click to open Approval modal"
+                                          : blocked
+                                            ? `Waiting on ${inst.blockedByName} — click to view upstream lineage & approve`
+                                            : `Toggle ${group.title} for ${formatShortDate(inst.run.launchDate)} run`
                                       }
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5"
                                     >
                                       {inst.completed ? (
                                         <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                      ) : readyApproval ? (
+                                        <ShieldCheck className="h-3 w-3 text-white" />
                                       ) : (
                                         <Circle
                                           className={`h-3 w-3 ${
                                             blocked
-                                              ? "text-slate-300"
+                                              ? "text-slate-400"
                                               : "text-sky-500"
                                           }`}
                                         />
@@ -1368,12 +1430,19 @@ export function CompanyHub({
                                       Next due{" "}
                                       {formatShortDate(group.earliestDue)}
                                     </span>
-                                    {group.allOpenBlocked &&
+                                    {group.anyReadyForApproval ? (
+                                      <span className="inline-flex items-center gap-1 rounded bg-blue-100 px-1.5 py-0.2 text-[10px] font-bold text-blue-800">
+                                        <ShieldCheck className="h-2.5 w-2.5" />
+                                        Ready for Approval
+                                      </span>
+                                    ) : (
+                                      group.allOpenBlocked &&
                                       group.firstBlocker && (
                                         <span className="rounded bg-slate-100 px-1.5 py-0.2 text-[10px] font-semibold text-slate-500">
                                           Waiting on: {group.firstBlocker}
                                         </span>
-                                      )}
+                                      )
+                                    )}
                                   </div>
                                 </div>
 
@@ -1386,8 +1455,12 @@ export function CompanyHub({
                                     />
                                   )}
                                   {group.instances.map((inst) => {
+                                    const readyApproval =
+                                      !inst.completed &&
+                                      inst.waitingOnlyForApproval;
                                     const blocked =
                                       !inst.completed &&
+                                      !readyApproval &&
                                       inst.blockedByName !== null;
                                     return (
                                       <div
@@ -1395,31 +1468,46 @@ export function CompanyHub({
                                         className={`inline-flex items-center overflow-hidden rounded-lg border text-[11px] font-semibold ${
                                           inst.completed
                                             ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                            : blocked
-                                              ? "border-slate-200 bg-slate-100 text-slate-400"
-                                              : "border-sky-200 bg-sky-50 text-sky-800"
+                                            : readyApproval
+                                              ? "border-blue-400 bg-blue-600 text-white shadow-2xs"
+                                              : blocked
+                                                ? "border-slate-200 bg-slate-100 text-slate-500 hover:border-slate-300"
+                                                : "border-sky-200 bg-sky-50 text-sky-800"
                                         }`}
                                       >
                                         <button
                                           type="button"
-                                          disabled={blocked}
-                                          onClick={() =>
-                                            void handleToggleHubTask(inst)
-                                          }
+                                          onClick={() => {
+                                            if (readyApproval || blocked) {
+                                              setApprovalModalTarget({
+                                                runId: inst.run.id,
+                                                processId: inst.process.id,
+                                                streamId: inst.streamId,
+                                                taskId: inst.taskId,
+                                                title: inst.title,
+                                              });
+                                            } else {
+                                              void handleToggleHubTask(inst);
+                                            }
+                                          }}
                                           title={
-                                            blocked
-                                              ? `Waiting on prerequisite: ${inst.blockedByName}`
-                                              : `Toggle completion for ${formatShortDate(inst.run.launchDate)} run`
+                                            readyApproval
+                                              ? "Ready for Approval — click to open Approval modal"
+                                              : blocked
+                                                ? `Waiting on ${inst.blockedByName} — click to view upstream lineage & approve`
+                                                : `Toggle completion for ${formatShortDate(inst.run.launchDate)} run`
                                           }
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-black/5"
                                         >
                                           {inst.completed ? (
                                             <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                          ) : readyApproval ? (
+                                            <ShieldCheck className="h-3 w-3 text-white" />
                                           ) : (
                                             <Circle
                                               className={`h-3 w-3 ${
                                                 blocked
-                                                  ? "text-slate-300"
+                                                  ? "text-slate-400"
                                                   : "text-sky-500"
                                               }`}
                                             />
@@ -1831,6 +1919,37 @@ export function CompanyHub({
           }}
         />
       )}
+
+      {/* Modal: Upstream Lineage & Approval */}
+      {approvalModalTarget &&
+        company &&
+        (() => {
+          const modalRun = runs.find(
+            (r) => r.id === approvalModalTarget.runId
+          );
+          const modalProc = processes.find(
+            (p) => p.id === approvalModalTarget.processId
+          );
+          if (!modalRun || !modalProc) return null;
+          return (
+            <UpstreamApprovalModal
+              company={company}
+              process={modalProc}
+              run={modalRun}
+              targetStreamId={approvalModalTarget.streamId}
+              targetTaskId={approvalModalTarget.taskId}
+              targetTitle={approvalModalTarget.title}
+              currentUserUid={user.uid}
+              currentUserName={userDisplayName}
+              currentUserEmail={user.email ?? ""}
+              onUpdateRun={(updated) =>
+                updateProcessRun(activeCompanyId, updated)
+              }
+              onOpenFullRun={() => setSelectedRunId(modalRun.id)}
+              onClose={() => setApprovalModalTarget(null)}
+            />
+          );
+        })()}
 
       {/* Modal: Launch Live Process Run */}
       {launchingProcess && (
