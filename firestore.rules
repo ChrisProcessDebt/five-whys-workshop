@@ -382,7 +382,8 @@ service cloud.firestore {
           'createdAt',
           'memberEmails',
           'members',
-          'tools'
+          'tools',
+          'toolLinks'
         ]) &&
         hasRequiredFields([
           'name',
@@ -398,7 +399,8 @@ service cloud.firestore {
         validStringLength(data.createdAt, 10, 40) &&
         isValidList(data.memberEmails, 100) &&
         isValidList(data.members, 100) &&
-        (!('tools' in data) || isValidList(data.tools, 100));
+        (!('tools' in data) || isValidList(data.tools, 100)) &&
+        (!('toolLinks' in data) || (data.toolLinks is map && data.toolLinks.size() <= 100));
     }
 
     function isValidProcess(data) {
@@ -444,6 +446,7 @@ service cloud.firestore {
           'title',
           'launchDate',
           'status',
+          'completedAt',
           'createdAt',
           'updatedAt',
           'streamStates'
@@ -463,6 +466,7 @@ service cloud.firestore {
         validStringLength(data.title, 1, 160) &&
         validStringLength(data.launchDate, 10, 25) &&
         data.status in ['In Progress', 'Awaiting Approval', 'Completed'] &&
+        (!('completedAt' in data) || validStringLength(data.completedAt, 10, 40)) &&
         validStringLength(data.createdAt, 10, 40) &&
         validStringLength(data.updatedAt, 10, 40) &&
         data.streamStates is map && data.streamStates.size() <= 30;

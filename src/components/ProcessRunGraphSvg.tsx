@@ -725,7 +725,9 @@ export function ProcessRunGraphSvg({
                       ? "⏳ Approval"
                       : isPending
                         ? "Waiting"
-                        : `${stream.tasks.filter((t) => state.tasks[t.id]?.completed).length}/${stream.tasks.length}`}
+                        : stream.tasks.length === 0
+                          ? "In Progress"
+                          : `${stream.tasks.filter((t) => state.tasks[t.id]?.completed).length}/${stream.tasks.length}`}
                 </text>
               </g>
             );

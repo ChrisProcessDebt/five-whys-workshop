@@ -590,7 +590,20 @@ export function ProcessRunView({
             <span>
               Progress:{" "}
               <strong>
-                {completedTasks}/{totalTasks} tasks ({pct}%)
+                {totalTasks > 0
+                  ? `${completedTasks}/${totalTasks} tasks (${pct}%)`
+                  : `${process.streams.filter((s) => run.streamStates[s.id]?.status === "Completed").length}/${process.streams.length} workstreams (${
+                      process.streams.length > 0
+                        ? Math.round(
+                            (process.streams.filter(
+                              (s) =>
+                                run.streamStates[s.id]?.status === "Completed"
+                            ).length /
+                              process.streams.length) *
+                              100
+                          )
+                        : 0
+                    }%)`}
               </strong>
             </span>
           </p>
