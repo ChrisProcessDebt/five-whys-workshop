@@ -774,12 +774,20 @@ export function ProcessRunView({
             const needsApproval = stream.requiresApproval || hasDependents;
             const isSelected = selectedStreamId === stream.id;
 
+            const isStandaloneStream = stream.tasks.length === 0;
             const visibleTasks = onlyMyTasks
               ? stream.tasks.filter((t) =>
                   isOwnedByMe(t.ownerName || stream.ownerName)
                 )
               : stream.tasks;
-            if (onlyMyTasks && visibleTasks.length === 0) return null;
+            if (
+              onlyMyTasks &&
+              (isStandaloneStream
+                ? !isOwnedByMe(stream.ownerName)
+                : visibleTasks.length === 0)
+            ) {
+              return null;
+            }
 
             return (
               <div
@@ -947,6 +955,45 @@ export function ProcessRunView({
                   className="mt-3 space-y-2 border-t border-slate-100 pt-3"
                   onClick={(e) => e.stopPropagation()}
                 >
+                  {isStandaloneStream && (
+                    <li className="rounded-xl border border-slate-100 bg-slate-50/60 px-2.5 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void changeStreamStatus(
+                              stream.id,
+                              state.status === "Completed"
+                                ? "In Progress"
+                                : needsApproval
+                                  ? "Awaiting Approval"
+                                  : "Completed"
+                            )
+                          }
+                          className="flex flex-1 items-center gap-2 text-left text-xs font-medium text-slate-800 hover:text-sky-700"
+                        >
+                          {state.status === "Completed" ? (
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                          ) : (
+                            <Circle className="h-4 w-4 shrink-0 text-slate-300" />
+                          )}
+                          <span
+                            className={
+                              state.status === "Completed"
+                                ? "text-slate-400 line-through"
+                                : ""
+                            }
+                          >
+                            {state.status === "Completed"
+                              ? "Workstream completed (click to reopen)"
+                              : needsApproval
+                                ? "Mark workstream ready for approval"
+                                : "Mark workstream complete"}
+                          </span>
+                        </button>
+                      </div>
+                    </li>
+                  )}
                   {visibleTasks.map((task) => {
                     const tState = state.tasks[task.id] ?? { completed: false };
                     const taskDate = addDaysISO(run.launchDate, task.dayOffset);
@@ -960,14 +1007,7 @@ export function ProcessRunView({
                       (_, idx) => tState.checklistDone?.[String(idx)]
                     ).length;
 
-                    const visibleTasks = onlyMyTasks
-              ? stream.tasks.filter((t) =>
-                  isOwnedByMe(t.ownerName || stream.ownerName)
-                )
-              : stream.tasks;
-            if (onlyMyTasks && visibleTasks.length === 0) return null;
-
-            return (
+                    return (
                       <li
                         key={task.id}
                         className="rounded-xl border border-slate-100 bg-slate-50/50 p-2"
@@ -1144,12 +1184,20 @@ export function ProcessRunView({
                                   const checked = Boolean(
                                     tState.checklistDone?.[String(idx)]
                                   );
-                                  const visibleTasks = onlyMyTasks
+                                  const isStandaloneStream = stream.tasks.length === 0;
+            const visibleTasks = onlyMyTasks
               ? stream.tasks.filter((t) =>
                   isOwnedByMe(t.ownerName || stream.ownerName)
                 )
               : stream.tasks;
-            if (onlyMyTasks && visibleTasks.length === 0) return null;
+            if (
+              onlyMyTasks &&
+              (isStandaloneStream
+                ? !isOwnedByMe(stream.ownerName)
+                : visibleTasks.length === 0)
+            ) {
+              return null;
+            }
 
             return (
                                     <li key={idx}>
