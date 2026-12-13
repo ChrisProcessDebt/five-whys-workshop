@@ -339,6 +339,26 @@ export async function saveProcessDoc(
   );
 }
 
+export async function archiveProcessDoc(
+  companyId: string,
+  process: ProcessDoc
+): Promise<void> {
+  await saveProcessDoc(companyId, {
+    ...process,
+    status: "Archived",
+  });
+}
+
+export async function restoreProcessDoc(
+  companyId: string,
+  process: ProcessDoc
+): Promise<void> {
+  await saveProcessDoc(companyId, {
+    ...process,
+    status: "Active",
+  });
+}
+
 export async function deleteProcessDoc(
   companyId: string,
   processId: string

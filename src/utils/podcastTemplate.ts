@@ -16,7 +16,12 @@ export function createPodcastDeliveryTemplate(ownerName: string): ProcessDoc {
     description:
       "End-to-end podcast recording, production handoff (Blog, Audio via rss.com, Social Clips via Postiz), Launch Day sync, link backfill, and T+7 viral clip embed.",
     ownerName: ownerName || "Chris",
-    cadence: "Weekly Episode",
+    cadence: "Every Tuesday",
+    schedule: {
+      frequency: "weekly",
+      interval: 1,
+      dayOfWeek: 2,
+    },
     status: "Active",
     createdAt: now,
     updatedAt: now,

@@ -1,5 +1,24 @@
 export type StreamColor = "sky" | "indigo" | "teal" | "amber" | "emerald";
-export type ProcessStatus = "Active" | "Draft" | "Needs Improvement";
+export type ProcessStatus =
+  | "Active"
+  | "Draft"
+  | "Needs Improvement"
+  | "Archived";
+export type CadenceFrequency =
+  | "on-demand"
+  | "daily"
+  | "weekly"
+  | "monthly"
+  | "quarterly";
+export type MonthlyRule = "first-day" | "last-day" | "specific-day";
+
+export interface ProcessSchedule {
+  frequency: CadenceFrequency;
+  interval: number; // e.g., every 1 week, every 2 weeks
+  dayOfWeek?: number; // 0 = Sun .. 6 = Sat
+  monthlyRule?: MonthlyRule;
+  dayOfMonth?: number; // 1..31
+}
 export type RunStatus = "In Progress" | "Awaiting Approval" | "Completed";
 export type StreamRunStatus =
   | "Pending"
@@ -58,6 +77,7 @@ export interface ProcessDoc {
   description: string;
   ownerName: string;
   cadence: string;
+  schedule?: ProcessSchedule;
   status: ProcessStatus;
   createdAt: string;
   updatedAt: string;

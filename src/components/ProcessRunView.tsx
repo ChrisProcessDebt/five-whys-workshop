@@ -15,7 +15,7 @@ import type {
   StreamColor,
   StreamRunState,
 } from "../types/process";
-import { addDaysISO, formatShortDate } from "../utils/dates";
+import { addDaysISO, formatShortDate, todayISO } from "../utils/dates";
 import { ProcessRunGraphSvg } from "./ProcessRunGraphSvg";
 
 interface ProcessRunViewProps {
@@ -164,6 +164,22 @@ export function ProcessRunView({
         ...currentState,
         status: nextStreamStatus,
         tasks: nextTasks,
+      },
+    });
+    await onUpdateRun(updated);
+  }
+
+  async function startStreamEarly(streamId: string) {
+    const currentState: StreamRunState = run.streamStates[streamId] ?? {
+      status: "Pending",
+      tasks: {},
+    };
+    const updated = recomputeRun({
+      ...run.streamStates,
+      [streamId]: {
+        ...currentState,
+        status: "In Progress",
+        note: `Started early on ${formatShortDate(todayISO())}`,
       },
     });
     await onUpdateRun(updated);
@@ -407,10 +423,28 @@ export function ProcessRunView({
                 </div>
               </div>
 
-              {prereq && !prereqDone && (
-                <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
-                  <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                  Waiting on: <strong>{prereq.name}</strong>
+              {prereq && !prereqDone && state.status === "Pending" && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Link2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    Waiting on: <strong>{prereq.name}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void startStreamEarly(stream.id);
+                    }}
+                    className="rounded-md bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
+                  >
+                    Start Early
+                  </button>
+                </div>
+              )}
+
+              {targetDue > todayISO() && state.status === "Completed" && (
+                <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                  ✓ Completed Ahead of Schedule (Due {formatShortDate(targetDue)})
                 </div>
               )}
 
@@ -434,7 +468,7 @@ export function ProcessRunView({
                     <li key={task.id}>
                       <button
                         type="button"
-                        disabled={!prereqDone}
+                        disabled={!prereqDone && state.status === "Pending"}
                         onClick={() => void toggleTask(stream.id, task.id)}
                         className="flex w-full items-start gap-2.5 rounded-lg p-1.5 text-left transition hover:bg-slate-50 disabled:cursor-not-allowed"
                       >

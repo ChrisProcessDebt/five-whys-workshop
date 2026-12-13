@@ -1,13 +1,22 @@
 import { useState, type FormEvent } from "react";
 import { Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import type {
+  CadenceFrequency,
   CompanyDoc,
+  MonthlyRule,
   ProcessDoc,
+  ProcessSchedule,
   ProcessStatus,
   ProcessStreamTemplate,
   ProcessTaskTemplate,
 } from "../types/process";
-import { generateId } from "../utils/dates";
+import { formatShortDate, generateId, todayISO } from "../utils/dates";
+import {
+  DEFAULT_SCHEDULE,
+  formatScheduleSummary,
+  getNextScheduledDates,
+  WEEKDAY_NAMES,
+} from "../utils/schedule";
 import {
   ColorSwatchPicker,
   OwnerPicker,
@@ -80,7 +89,9 @@ export function ProcessBuilderModal({
   const [ownerName, setOwnerName] = useState(
     initialProcess?.ownerName ?? defaultOwnerName
   );
-  const [cadence, setCadence] = useState(initialProcess?.cadence ?? "Weekly");
+  const [schedule, setSchedule] = useState<ProcessSchedule>(
+    initialProcess?.schedule ?? DEFAULT_SCHEDULE
+  );
   const [status, setStatus] = useState<ProcessStatus>(
     initialProcess?.status ?? "Active"
   );
@@ -175,7 +186,8 @@ export function ProcessBuilderModal({
         name: name.trim(),
         description: description.trim(),
         ownerName: ownerName.trim() || defaultOwnerName,
-        cadence: cadence.trim() || "Weekly",
+        cadence: formatScheduleSummary(schedule),
+        schedule,
         status,
         createdAt: initialProcess?.createdAt ?? now,
         updatedAt: now,
@@ -238,7 +250,7 @@ export function ProcessBuilderModal({
                 className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
               />
             </div>
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-4">
               <label className="mb-1 block text-xs font-semibold text-slate-600">
                 Process Owner
               </label>
@@ -250,31 +262,137 @@ export function ProcessBuilderModal({
                 onAddPerson={onAddPerson}
               />
             </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Cadence
-              </label>
-              <input
-                type="text"
-                value={cadence}
-                onChange={(e) => setCadence(e.target.value)}
-                placeholder="Weekly"
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-              />
-            </div>
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-3">
               <label className="mb-1 block text-xs font-semibold text-slate-600">
                 Status
               </label>
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as ProcessStatus)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
               >
                 <option value="Active">Active</option>
                 <option value="Draft">Draft</option>
                 <option value="Needs Improvement">Needs Improvement</option>
               </select>
+            </div>
+          </div>
+
+          {/* Calendar-Based Recurring Cadence */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wide text-slate-600">
+                Calendar Cadence ({formatScheduleSummary(schedule)})
+              </span>
+              {schedule.frequency !== "on-demand" && (
+                <span className="text-[11px] font-medium text-sky-700">
+                  Next:{" "}
+                  {getNextScheduledDates(schedule, todayISO(), 3)
+                    .map(formatShortDate)
+                    .join(" · ")}
+                </span>
+              )}
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+              <select
+                value={schedule.frequency}
+                onChange={(e) =>
+                  setSchedule((prev) => ({
+                    ...prev,
+                    frequency: e.target.value as CadenceFrequency,
+                  }))
+                }
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+              >
+                <option value="on-demand">On Demand (No Recurrence)</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Quarterly</option>
+              </select>
+
+              {schedule.frequency !== "on-demand" &&
+                schedule.frequency !== "quarterly" && (
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+                    Every
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={schedule.interval}
+                      onChange={(e) =>
+                        setSchedule((prev) => ({
+                          ...prev,
+                          interval: Math.max(1, Number(e.target.value) || 1),
+                        }))
+                      }
+                      className="w-14 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                    {schedule.frequency === "daily"
+                      ? "day(s)"
+                      : schedule.frequency === "weekly"
+                        ? "week(s)"
+                        : "month(s)"}
+                  </label>
+                )}
+
+              {schedule.frequency === "weekly" && (
+                <select
+                  value={schedule.dayOfWeek ?? 2}
+                  onChange={(e) =>
+                    setSchedule((prev) => ({
+                      ...prev,
+                      dayOfWeek: Number(e.target.value),
+                    }))
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  {WEEKDAY_NAMES.map((day, idx) => (
+                    <option key={day} value={idx}>
+                      on {day}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {(schedule.frequency === "monthly" ||
+                schedule.frequency === "quarterly") && (
+                <>
+                  <select
+                    value={schedule.monthlyRule ?? "first-day"}
+                    onChange={(e) =>
+                      setSchedule((prev) => ({
+                        ...prev,
+                        monthlyRule: e.target.value as MonthlyRule,
+                      }))
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="first-day">First day of period</option>
+                    <option value="last-day">Last day of period</option>
+                    <option value="specific-day">Specific day of month</option>
+                  </select>
+                  {schedule.monthlyRule === "specific-day" && (
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={schedule.dayOfMonth ?? 1}
+                      onChange={(e) =>
+                        setSchedule((prev) => ({
+                          ...prev,
+                          dayOfMonth: Math.max(
+                            1,
+                            Math.min(31, Number(e.target.value) || 1)
+                          ),
+                        }))
+                      }
+                      className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                    />
+                  )}
+                </>
+              )}
             </div>
           </div>
 

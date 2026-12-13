@@ -407,6 +407,7 @@ service cloud.firestore {
           'description',
           'ownerName',
           'cadence',
+          'schedule',
           'status',
           'createdAt',
           'updatedAt',
@@ -427,8 +428,9 @@ service cloud.firestore {
         validStringLength(data.name, 1, 140) &&
         validStringLength(data.description, 0, 800) &&
         validStringLength(data.ownerName, 1, 80) &&
-        validStringLength(data.cadence, 1, 50) &&
-        data.status in ['Active', 'Draft', 'Needs Improvement'] &&
+        validStringLength(data.cadence, 1, 80) &&
+        (!('schedule' in data) || data.schedule is map) &&
+        data.status in ['Active', 'Draft', 'Needs Improvement', 'Archived'] &&
         validStringLength(data.createdAt, 10, 40) &&
         validStringLength(data.updatedAt, 10, 40) &&
         isValidList(data.streams, 25) &&

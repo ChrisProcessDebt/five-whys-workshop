@@ -1,13 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { User } from "firebase/auth";
 import {
+  ArchiveRestore,
   Building2,
   Calendar,
+  CalendarPlus,
   Edit3,
   GitBranch,
   Play,
   Plus,
   Sparkles,
+  Trash2,
   UserPlus,
   Users,
   Wrench,
@@ -15,16 +18,19 @@ import {
 import {
   addCompanyPerson,
   addCompanyTool,
+  archiveProcessDoc,
   inviteCollaborator,
   launchProcessRun,
+  restoreProcessDoc,
   saveProcessDoc,
   subscribeCompanyWorkspace,
   updateProcessRun,
 } from "../services/companyService";
 import { createWorkspaceSession, updateWorkspaceDoc } from "../services/dataService";
 import type { CompanyDoc, ProcessDoc, ProcessRunDoc } from "../types/process";
-import { formatShortDate, todayISO } from "../utils/dates";
+import { addDaysISO, formatShortDate, todayISO } from "../utils/dates";
 import { createPodcastDeliveryTemplate } from "../utils/podcastTemplate";
+import { getNextScheduledDates } from "../utils/schedule";
 import { ProcessBuilderModal } from "./ProcessBuilderModal";
 import { ProcessRunView } from "./ProcessRunView";
 
@@ -62,6 +68,7 @@ export function CompanyHub({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteName, setInviteName] = useState("");
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -154,6 +161,70 @@ export function CompanyHub({
     }
   }
 
+  async function handleArchiveProcess(proc: ProcessDoc) {
+    if (
+      !window.confirm(
+        `Delete "${proc.name}" from active processes? (Historical runs are preserved in archive.)`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await archiveProcessDoc(activeCompanyId, proc);
+      setInfo(`Deleted "${proc.name}" (archived safely under the hood).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete process.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRestoreProcess(proc: ProcessDoc) {
+    setBusy(true);
+    try {
+      await restoreProcessDoc(activeCompanyId, proc);
+      setInfo(`Restored "${proc.name}" to active processes.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBatchScheduleRuns(proc: ProcessDoc, count = 4) {
+    setBusy(true);
+    setError(null);
+    try {
+      // Start after the latest existing run for this process so we never duplicate dates
+      const existingDates = runs
+        .filter((r) => r.processId === proc.id)
+        .map((r) => r.launchDate)
+        .sort();
+      const startFrom =
+        existingDates.length > 0
+          ? addDaysISO(existingDates[existingDates.length - 1], 1)
+          : todayISO();
+      const dates = getNextScheduledDates(proc.schedule, startFrom, count);
+      for (const dt of dates) {
+        await launchProcessRun({
+          companyId: activeCompanyId,
+          process: proc,
+          title: `${proc.name} — ${formatShortDate(dt)}`,
+          launchDate: dt,
+        });
+      }
+      setInfo(
+        `Scheduled ${dates.length} upcoming runs for "${proc.name}" (${dates.map(formatShortDate).join(", ")}). Open any future run to start recording or check off workstreams early!`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not batch-schedule runs."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleFixWithWorkshop(proc: ProcessDoc) {
     setBusy(true);
     setError(null);
@@ -191,6 +262,9 @@ export function CompanyHub({
       setBusy(false);
     }
   }
+
+  const visibleProcesses = processes.filter((p) => p.status !== "Archived");
+  const archivedProcesses = processes.filter((p) => p.status === "Archived");
 
   const activeRun = runs.find((r) => r.id === selectedRunId) ?? null;
   const activeRunProcess = activeRun
@@ -382,10 +456,10 @@ export function CompanyHub({
         <section className="space-y-4 lg:col-span-7">
           <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-slate-600">
             <GitBranch className="h-4 w-4 text-sky-600" />
-            Existing Company Processes ({processes.length})
+            Existing Company Processes ({visibleProcesses.length})
           </h2>
 
-          {processes.length === 0 ? (
+          {visibleProcesses.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
               <p className="text-sm font-bold text-slate-800">
                 No existing processes mapped yet
@@ -419,7 +493,7 @@ export function CompanyHub({
             </div>
           ) : (
             <div className="space-y-4">
-              {processes.map((proc) => (
+              {visibleProcesses.map((proc) => (
                 <div
                   key={proc.id}
                   className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -430,7 +504,7 @@ export function CompanyHub({
                         <h3 className="text-base font-bold text-slate-900">
                           {proc.name}
                         </h3>
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                        <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700">
                           {proc.cadence}
                         </span>
                       </div>
@@ -438,17 +512,28 @@ export function CompanyHub({
                         {proc.description}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingProcess(proc);
-                        setBuilderOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      Edit
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingProcess(proc);
+                          setBuilderOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleArchiveProcess(proc)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50/50 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-100"
+                        title="Delete process (archives safely)"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Workstream Pills */}
@@ -468,17 +553,32 @@ export function CompanyHub({
                     <button
                       type="button"
                       onClick={() => {
+                        const nextDate =
+                          getNextScheduledDates(proc.schedule, todayISO(), 1)[0] ??
+                          todayISO();
                         setLaunchingProcess(proc);
                         setRunTitle(
-                          `${proc.name} — ${formatShortDate(todayISO())}`
+                          `${proc.name} — ${formatShortDate(nextDate)}`
                         );
-                        setRunLaunchDate(todayISO());
+                        setRunLaunchDate(nextDate);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-700"
                     >
                       <Play className="h-3.5 w-3.5" />
-                      Start Live Process Run
+                      Start Live Run
                     </button>
+                    {proc.schedule && proc.schedule.frequency !== "on-demand" && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleBatchScheduleRuns(proc, 4)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                        title="Pre-schedule the next 4 recurring dates so you can record/work streams early"
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" />
+                        Schedule Next 4
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy}
@@ -486,11 +586,44 @@ export function CompanyHub({
                       className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
                     >
                       <Wrench className="h-3.5 w-3.5" />
-                      Fix with 5-Whys Workshop
+                      Fix with 5-Whys
                     </button>
                   </div>
                 </div>
               ))}
+
+              {archivedProcesses.length > 0 && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowArchived((prev) => !prev)}
+                    className="text-xs font-semibold text-slate-400 hover:text-slate-600"
+                  >
+                    {showArchived ? "Hide" : "Show"} Archived Processes (
+                    {archivedProcesses.length})
+                  </button>
+                  {showArchived && (
+                    <div className="mt-2 space-y-2">
+                      {archivedProcesses.map((proc) => (
+                        <div
+                          key={proc.id}
+                          className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-100/70 px-4 py-2.5 text-xs text-slate-600"
+                        >
+                          <span className="font-semibold">{proc.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleRestoreProcess(proc)}
+                            className="inline-flex items-center gap-1 font-bold text-sky-700 hover:underline"
+                          >
+                            <ArchiveRestore className="h-3.5 w-3.5" />
+                            Restore
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>
