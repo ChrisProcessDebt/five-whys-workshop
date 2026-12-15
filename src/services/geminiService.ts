@@ -134,19 +134,35 @@ export async function generateFollowUpWhys(
   currentQuestion: string,
   responses: RawSubmission[]
 ): Promise<FollowUpWhyResult> {
+  const cleanedResponses = responses
+    .map((r) => r.text.trim())
+    .filter((t) => t.length > 0);
   const ai = getClient();
-  if (ai && responses.length > 0) {
+  if (ai && cleanedResponses.length > 0) {
     try {
+      const priorChainText =
+        whyChain
+          .map(
+            (w) =>
+              `Why #${w.depth}: ${w.question}\n  - Team Answers: ${w.responses.map((r) => `"${r.text}"`).join("; ") || "(none)"}\n  - Theme: ${w.themeSummary}`
+          )
+          .join("\n") || "(None yet)";
+
       const prompt = `You are a neutral 5-Whys process facilitator.
 SYSTEM RULE: Focus strictly on process gaps, handoffs, incentives, tooling, and missing guardrails. NEVER blame individuals.
+CRITICAL REQUIREMENT: You MUST consider and synthesize ALL ${cleanedResponses.length} team responses below — do NOT focus only on the first response. Every perspective submitted by the team must be weighed.
+
 Core Business Problem: ${coreProblem.title} — ${coreProblem.summary}
 Previous Why Chain:
-${whyChain.map((w) => `Why #${w.depth}: ${w.question} -> Theme: ${w.themeSummary}`).join("\n") || "(None yet)"}
-Current Question: ${currentQuestion}
-Team Responses:
-${responses.map((r, i) => `${i + 1}. ${r.text}`).join("\n")}
+${priorChainText}
 
-Synthesize a crisp 1-sentence themeSummary and propose exactly 3 distinct follow-up "Why" questions that dig one level deeper into systemic process causes.`;
+Current Question: ${currentQuestion}
+ALL Team Responses (${cleanedResponses.length} total):
+${cleanedResponses.map((text, i) => `${i + 1}. ${text}`).join("\n")}
+
+Instructions:
+1. Write a crisp 1-2 sentence \`themeSummary\` that synthesizes ALL ${cleanedResponses.length} responses together.
+2. Propose exactly 3 distinct follow-up "Why" questions (\`candidateQuestions\`) that dig one level deeper into systemic process causes while collectively reflecting the full set of team responses above.`;
 
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
@@ -192,14 +208,30 @@ Synthesize a crisp 1-sentence themeSummary and propose exactly 3 distinct follow
     }
   }
 
-  const snippet = responses[0]?.text ?? coreProblem.title;
+  // Fallback when API key is not configured: synthesize across ALL submitted responses
+  const uniqueResponses = Array.from(new Set(cleanedResponses));
+  const summaryJoined =
+    uniqueResponses.length > 0
+      ? uniqueResponses.map((t) => `"${t.slice(0, 70)}"`).join(" · ")
+      : `"${coreProblem.title}"`;
+
+  const r1 = uniqueResponses[0] ?? coreProblem.title;
+  const r2 = uniqueResponses[1];
+  const r3 = uniqueResponses[2];
+
+  const q1 = `Why does our current process allow "${r1.slice(0, 75)}" to happen without an early guardrail?`;
+  const q2 = r2
+    ? `Why hasn't our workflow prevented "${r2.slice(0, 75)}" during handoffs or execution?`
+    : `Why isn't there a shared checklist or handoff boundary preventing "${r1.slice(0, 65)}"?`;
+  const q3 = r3
+    ? `Why are "${r3.slice(0, 55)}" and the other surfaced gaps persisting across our team's tools and incentives?`
+    : uniqueResponses.length > 1
+      ? `Why do both "${r1.slice(0, 40)}" and "${r2!.slice(0, 40)}" keep happening in the same workflow?`
+      : `Why do current team incentives or tools make workarounds easier than following the standard process?`;
+
   return {
-    themeSummary: `Recurring process gap surfaced around: "${snippet.slice(0, 120)}".`,
-    candidateQuestions: [
-      `Why does our current workflow allow "${snippet.slice(0, 60)}" to happen without an early guardrail?`,
-      `Why isn't there a shared checklist or handoff boundary preventing this breakdown?`,
-      `Why do current team incentives or tools make workarounds easier than following the standard process?`,
-    ],
+    themeSummary: `Synthesized across ${uniqueResponses.length || 1} response${uniqueResponses.length === 1 ? "" : "s"}: ${summaryJoined.slice(0, 220)}.`,
+    candidateQuestions: [q1, q2, q3],
   };
 }
 

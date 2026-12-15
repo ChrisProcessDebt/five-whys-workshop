@@ -31,7 +31,7 @@ export function Stage2WhyLoop({
   const [answerText, setAnswerText] = useState("");
   const [synthesizing, setSynthesizing] = useState(false);
   const [chainOpen, setChainOpen] = useState(true);
-  const [editedQuestion, setEditedQuestion] = useState("");
+  const [facilitatorOverride, setFacilitatorOverride] = useState("");
   const [pendingThemeSummary, setPendingThemeSummary] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -81,7 +81,7 @@ export function Stage2WhyLoop({
           votes: [],
         })
       );
-      setEditedQuestion(candidates[0]?.question ?? "");
+      setFacilitatorOverride("");
       await updateWorkspaceDoc(workspace.id, {
         candidateWhyQuestions: candidates,
       });
@@ -101,19 +101,24 @@ export function Stage2WhyLoop({
       return { ...c, votes: withoutMe };
     });
     await updateWorkspaceDoc(workspace.id, { candidateWhyQuestions: updated });
-    const picked = updated.find((c) => c.id === candId);
-    if (picked && isFacilitator) setEditedQuestion(picked.question);
   }
 
+  const topVotedCandidate = [...candidateQuestions].sort(
+    (a, b) => b.votes.length - a.votes.length
+  )[0];
+
   async function handleAdvanceToNextWhy(overrideQuestion?: string) {
-    const topVoted = [...candidateQuestions].sort(
-      (a, b) => b.votes.length - a.votes.length
-    )[0];
+    const manualOverride = (overrideQuestion ?? facilitatorOverride).trim();
+    const fallbackSummary = currentResponses
+      .map((r) => r.text.trim())
+      .filter(Boolean)
+      .join(" · ")
+      .slice(0, 220);
+
     const nextQ = (
-      overrideQuestion ||
-      editedQuestion ||
-      topVoted?.question ||
-      `Why does "${currentResponses[0]?.text ?? "this gap"}" persist in our process?`
+      manualOverride ||
+      topVotedCandidate?.question ||
+      `Why do "${fallbackSummary || "these process gaps"}" persist in our workflow?`
     ).trim();
 
     const newEntry = {
@@ -121,9 +126,7 @@ export function Stage2WhyLoop({
       question: currentQuestion,
       responses: currentResponses,
       themeSummary:
-        pendingThemeSummary ||
-        currentResponses[0]?.text ||
-        "Process gap identified.",
+        pendingThemeSummary || fallbackSummary || "Process gap identified.",
     };
 
     await updateWorkspaceDoc(workspace.id, {
@@ -134,12 +137,17 @@ export function Stage2WhyLoop({
       timerEndsAt: null,
     });
     setPendingThemeSummary("");
-    setEditedQuestion("");
+    setFacilitatorOverride("");
   }
 
   async function handleLockRootCause() {
     let nextChain = workspace.whyChain;
     if (currentResponses.length > 0) {
+      const fallbackSummary = currentResponses
+        .map((r) => r.text.trim())
+        .filter(Boolean)
+        .join(" · ")
+        .slice(0, 220);
       nextChain = [
         ...workspace.whyChain,
         {
@@ -147,9 +155,7 @@ export function Stage2WhyLoop({
           question: currentQuestion,
           responses: currentResponses,
           themeSummary:
-            pendingThemeSummary ||
-            currentResponses[0]?.text ||
-            "Root cause identified.",
+            pendingThemeSummary || fallbackSummary || "Root cause identified.",
         },
       ];
     }
@@ -368,13 +374,24 @@ export function Stage2WhyLoop({
               {isFacilitator && (
                 <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">
-                      Facilitator Inline Edit for Why #{depth + 1}
-                    </label>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-600">
+                        Facilitator Override for Why #{depth + 1} (Optional)
+                      </label>
+                      {facilitatorOverride.trim() ? (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          Using your override
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-medium text-slate-400">
+                          Leave blank to use top-voted question
+                        </span>
+                      )}
+                    </div>
                     <VoiceInput
-                      value={editedQuestion}
-                      onChange={setEditedQuestion}
-                      placeholder="Edit the winning follow-up question..."
+                      value={facilitatorOverride}
+                      onChange={setFacilitatorOverride}
+                      placeholder={`Leave blank to use winning vote, or type custom Why #${depth + 1} question...`}
                     />
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -383,7 +400,9 @@ export function Stage2WhyLoop({
                       onClick={() => void handleAdvanceToNextWhy()}
                       className="flex-1 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700"
                     >
-                      Ask Why #{depth + 1}
+                      {facilitatorOverride.trim()
+                        ? `Ask Override as Why #${depth + 1}`
+                        : `Ask Winning Why #${depth + 1}`}
                     </button>
                     <button
                       type="button"
