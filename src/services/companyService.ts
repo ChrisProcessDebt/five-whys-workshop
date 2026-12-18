@@ -18,9 +18,12 @@ import type {
   CompanyMember,
   ProcessDoc,
   ProcessRunDoc,
-  StreamRunState,
 } from "../types/process";
-import { generateId } from "../utils/dates";
+import { formatShortDate, generateId } from "../utils/dates";
+import {
+  buildInitialRunState,
+  planRunCompletionAdvance,
+} from "../utils/recurrence";
 
 const GENERIC_DOMAINS = new Set([
   "gmail.com",
@@ -406,32 +409,29 @@ export async function deleteProcessDoc(
 }
 
 export async function launchProcessRun(params: {
+  id?: string;
   companyId: string;
   process: ProcessDoc;
   title: string;
   launchDate: string;
+  existingRuns?: ProcessRunDoc[];
 }): Promise<ProcessRunDoc> {
   const now = new Date().toISOString();
-  const streamStates: Record<string, StreamRunState> = {};
-
-  for (const stream of params.process.streams) {
-    const tasks: StreamRunState["tasks"] = {};
-    for (const task of stream.tasks) {
-      tasks[task.id] = { completed: false };
-    }
-    streamStates[stream.id] = {
-      status: stream.dependsOnStreamId ? "Pending" : "In Progress",
-      tasks,
-    };
-  }
+  const { anchor, streamStates } = buildInitialRunState({
+    process: params.process,
+    launchDate: params.launchDate,
+    existingRuns: params.existingRuns ?? [],
+  });
 
   const run: ProcessRunDoc = {
-    id: generateId("run"),
+    id: params.id ?? generateId("run"),
     processId: params.process.id,
     processName: params.process.name,
-    title: params.title.trim() || `${params.process.name} — ${params.launchDate}`,
+    title:
+      params.title.trim() || `${params.process.name} — ${params.launchDate}`,
     launchDate: params.launchDate,
     status: "In Progress",
+    recurrenceAnchor: anchor,
     createdAt: now,
     updatedAt: now,
     streamStates,
@@ -442,6 +442,49 @@ export async function launchProcessRun(params: {
     stripId(run)
   );
   return run;
+}
+
+export async function advanceAfterRunCompleted(params: {
+  companyId: string;
+  process: ProcessDoc;
+  completedRun: ProcessRunDoc;
+  existingRuns: ProcessRunDoc[];
+  completionDate: string;
+}): Promise<ProcessRunDoc | null> {
+  const plan = planRunCompletionAdvance({
+    process: params.process,
+    completedRun: params.completedRun,
+    existingRuns: params.existingRuns,
+    completionDate: params.completionDate,
+  });
+
+  if (plan.action === "noop") {
+    return null;
+  }
+
+  if (plan.action === "link-existing") {
+    await updateProcessRun(params.companyId, {
+      ...params.completedRun,
+      spawnedNextRunId: plan.existingRunId,
+    });
+    return null;
+  }
+
+  const created = await launchProcessRun({
+    id: plan.nextRunId,
+    companyId: params.companyId,
+    process: params.process,
+    title: `${params.process.name} — ${formatShortDate(plan.nextLaunchDate)}`,
+    launchDate: plan.nextLaunchDate,
+    existingRuns: [...params.existingRuns, params.completedRun],
+  });
+
+  await updateProcessRun(params.companyId, {
+    ...params.completedRun,
+    spawnedNextRunId: created.id,
+  });
+
+  return created;
 }
 
 export async function updateProcessRun(

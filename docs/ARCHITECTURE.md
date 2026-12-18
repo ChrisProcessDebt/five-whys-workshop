@@ -58,7 +58,8 @@ The application combines two tightly integrated workspaces built on React + Type
 | `src/types/process.ts` | TypeScript interfaces for `CompanyDoc`, `ProcessDoc`, `ProcessSchedule`, `ProcessRunDoc`, `StreamRunState`, `TaskRunState`. |
 | `src/types/v5.ts` / `workshop.ts` | TypeScript interfaces for Workshop workspaces, participants, tracks, and `sms_queue`. |
 | `src/utils/dates.ts` | Local-calendar `todayISO()`, `toDateOnlyISO()`, `addDaysISO()`, `diffDays()`, `formatShortDate()`, ID & room code generators. |
-| `src/utils/schedule.ts` | Recurring date calculation (`on-demand`, `daily`, `weekdays`, `weekly`, `monthly`, `quarterly`). |
+| `src/utils/schedule.ts` | Recurring date calculation (`on-demand`, `daily`, `weekdays`, `weekly`, `monthly`, `quarterly`), `resolveAnchor`, strictly-next `advanceFromDueDate` (preserving month-end anchor days and interval phase), `computeNextDueDate`, and `getNextScheduledDatesFrom`. |
+| `src/utils/recurrence.ts` | Two-level recurrence instance resolver (`resolveTaskInstance`, `resolveStreamInstance`) enforcing the single-open-instance invariant for `"completion"` items, `buildInitialRunState`, and pure `planRunCompletionAdvance` (covered by `schedule.test.ts` and `recurrence.test.ts`). |
 | `src/utils/processMerge.ts` | Pure logic for `addedAt` run-task filtering (`isTaskVisibleInRun`, `computeRecurringAddedAt`), Firestore-safe one-time list toggles, and Path 1 / Path 2 hand-off conversions (covered by `src/utils/processMerge.test.ts` via Vitest). |
 | `src/utils/podcastTemplate.ts` | Pre-built Podcast Delivery Process blueprint seed. |
 | `src/utils/sampleData.ts` | 1-click 3-week Workshop demo seed (`Alice`, `Bob`, `Charlie`, `Dana`). |

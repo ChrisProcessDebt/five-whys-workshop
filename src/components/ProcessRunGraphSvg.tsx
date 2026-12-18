@@ -14,11 +14,13 @@ import {
   todayISO,
 } from "../utils/dates";
 import { getVisibleTasksForRun } from "../utils/processMerge";
+import { resolveTaskInstance } from "../utils/recurrence";
 
 interface ProcessRunGraphSvgProps {
   companyName: string;
   process: ProcessDoc;
   run: ProcessRunDoc;
+  runs?: ProcessRunDoc[];
   selectedStreamId: string | null;
   onSelectStream: (streamId: string) => void;
   onToggleTask: (streamId: string, taskId: string) => void;
@@ -53,10 +55,12 @@ export function ProcessRunGraphSvg({
   companyName,
   process,
   run,
+  runs,
   selectedStreamId,
   onSelectStream,
   onToggleTask,
 }: ProcessRunGraphSvgProps) {
+  const allRuns = runs ?? [run];
   const [compact, setCompact] = useState(false);
 
   const todayIso = todayISO();
@@ -492,10 +496,26 @@ export function ProcessRunGraphSvg({
             const runVisibleTasks = getVisibleTasksForRun(
               stream,
               run.launchDate
+            ).filter(
+              (t) =>
+                resolveTaskInstance({
+                  process,
+                  stream,
+                  task: t,
+                  run,
+                  runs: allRuns,
+                }).visible
             );
             const taskDisplayPoints = runVisibleTasks.map((task) => {
               const tState = state.tasks[task.id];
               const done = Boolean(tState?.completed);
+              const inst = resolveTaskInstance({
+                process,
+                stream,
+                task,
+                run,
+                runs: allRuns,
+              });
               const doneDate = done
                 ? toDateOnlyISO(tState?.completedAt) ??
                   streamCompletedDate ??
@@ -503,7 +523,7 @@ export function ProcessRunGraphSvg({
                 : null;
               const effectiveOffset = doneDate
                 ? diffDays(run.launchDate, doneDate)
-                : task.dayOffset;
+                : diffDays(run.launchDate, inst.dueDate);
               return { task, done, doneDate, effectiveOffset };
             });
 

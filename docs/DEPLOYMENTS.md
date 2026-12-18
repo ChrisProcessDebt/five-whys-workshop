@@ -6,6 +6,13 @@ Append a new entry at the top of this file every time a release is built and dep
 
 ## Release History
 
+### 2026-12-18 — Two-Level Recurrence Anchoring (Fixed Schedule vs. After Completion)
+- **Targets:** `firestore:rules`, `hosting`, GitHub `main`
+- **Summary:**
+  - Added two-level `recurrenceAnchor` (`"calendar"` / `"completion"` at process level; `"inherit"` / `"calendar"` / `"completion"` at workstream & task level) with `dueDate`, `nextDueDate`, `anchor`, `recurrenceAnchor`, and `spawnedNextRunId` snapshot fields (`src/types/process.ts`, `firestore.rules`).
+  - Added `advanceFromDueDate`, `computeNextDueDate`, `getNextScheduledDatesFrom` (fixing phase-reset for `interval > 1` and month-end drift), `resolveTaskInstance` / `resolveStreamInstance` (single open instance for completion-anchored items), `buildInitialRunState`, and idempotent `advanceAfterRunCompleted` (`src/utils/schedule.ts`, `src/utils/recurrence.ts`, `src/services/companyService.ts`) with 14 new Vitest tests (`20/20` passing).
+  - Added Recurrence Anchor controls & helper copy in `ProcessBuilderModal.tsx`, `Overdue` / `Open until completed` badges in `CompanyHub.tsx` and `ProcessRunView.tsx`, and resolved visibility/due dates in `ProcessRunGraphSvg.tsx`.
+
 ### 2026-12-18 — Collapsible All-Processes My Tasks & Key Rotation
 - **Targets:** `hosting`, GitHub `main`
 - **Summary:**

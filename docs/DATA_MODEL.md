@@ -25,9 +25,9 @@ Database: **`five-whys-db`** (Cloud Firestore Enterprise Edition, region `nam5`,
 | `description` | `string` | Executive summary of the process. |
 | `ownerName` | `string` | Primary process owner. |
 | `cadence` | `string` | Human-readable schedule summary (e.g., `"Every weekday (Mon–Fri)"`). |
-| `schedule` | `ProcessSchedule` *(optional)* | `{ frequency: "on-demand" \| "daily" \| "weekdays" \| "weekly" \| "monthly" \| "quarterly", interval, dayOfWeek?, monthlyRule?, dayOfMonth? }`. |
+| `schedule` | `ProcessSchedule` *(optional)* | `{ frequency: "on-demand" \| "daily" \| "weekdays" \| "weekly" \| "monthly" \| "quarterly", interval, dayOfWeek?, monthlyRule?, dayOfMonth?, recurrenceAnchor?: "calendar" \| "completion" }`. Absent `recurrenceAnchor` defaults to `"calendar"`. |
 | `status` | `"Active" \| "Draft" \| "Needs Improvement" \| "Archived"` | Deleting a process soft-archives it (`"Archived"`). |
-| `streams` | `ProcessStreamTemplate[]` | Parallel recurring workstreams (`tasks[]` support optional `addedAt` local `YYYY-MM-DD` so newly added recurring tasks never alter past or in-progress runs, plus `sourceWorkshopId`). |
+| `streams` | `ProcessStreamTemplate[]` | Parallel recurring workstreams (workstreams and tasks support optional `recurrenceAnchor?: "inherit" \| "calendar" \| "completion"`, plus `addedAt` local `YYYY-MM-DD` and `sourceWorkshopId`). |
 | `oneTimeTasks` | `OneTimeTask[]` *(optional)* | Process-level one-time improvement tasks (`id`, `title`, `ownerName`, `tool?`, `streamTag?`, `completed`, `completedBy?`, `completedAt?`, `createdAt`, `sourceWorkshopId?`). Never copied into recurring runs. |
 | `oneTimeStreams` | `OneTimeStream[]` *(optional)* | Process-level one-time initiatives (`id`, `name`, `color`, `ownerName`, `startDate`, `targetDate`, `status`, `completedAt?`, `sourceWorkshopId?`, `tasks[]`). Run once; plotted once on `CompanyOverviewGraphSvg`. |
 | `linkedWorkshopId` / `linkedWorkshopIds` | `string \| null` / `string[]` | Linked 5-Whys workshop session IDs. |
@@ -42,7 +42,9 @@ Database: **`five-whys-db`** (Cloud Firestore Enterprise Edition, region `nam5`,
 | `launchDate` | `string` | `YYYY-MM-DD` (Launch Day `T0`). |
 | `status` | `"In Progress" \| "Awaiting Approval" \| "Completed"` | Derived from `streamStates`. |
 | `completedAt` | `string` *(optional)* | Local `YYYY-MM-DD` when all streams completed (omitted if reopened). |
-| `streamStates` | `Record<string, StreamRunState>` | Per-stream `{ status, approvedBy?, completedAt?, note?, tasks: Record<taskId, { completed, completedBy?, completedAt?, checklistDone? }> }`. |
+| `recurrenceAnchor` | `"calendar" \| "completion"` *(optional)* | Snapshot of process recurrence anchor at launch. |
+| `spawnedNextRunId` | `string` *(optional)* | Deterministic ID (`run_${processId}_${launchDate}`) of the auto-spawned next run (idempotency guard). |
+| `streamStates` | `Record<string, StreamRunState>` | Per-stream `{ status, approvedBy?, completedAt?, dueDate?, nextDueDate?, anchor?, note?, tasks: Record<taskId, { completed, completedBy?, completedAt?, dueDate?, nextDueDate?, anchor?, checklistDone? }> }`. |
 | `createdAt` / `updatedAt` | `string` | ISO timestamps. |
 
 ---

@@ -1,4 +1,10 @@
-import type { ProcessSchedule } from "../types/process";
+import type {
+  ProcessDoc,
+  ProcessSchedule,
+  RecurrenceAnchor,
+  RecurrenceAnchorSetting,
+} from "../types/process";
+import { addDaysISO } from "./dates";
 
 export const WEEKDAY_NAMES = [
   "Sunday",
@@ -45,38 +51,138 @@ function ordinal(n: number): string {
 export function formatScheduleSummary(schedule?: ProcessSchedule): string {
   if (!schedule) return "On Demand";
   const interval = Math.max(1, Math.round(schedule.interval || 1));
+  const anchorSuffix =
+    schedule.recurrenceAnchor === "completion"
+      ? " · After completion"
+      : " · Fixed schedule";
 
   switch (schedule.frequency) {
     case "on-demand":
       return "On Demand";
     case "daily":
-      return interval === 1 ? "Every day" : `Every ${interval} days`;
+      return `${interval === 1 ? "Every day" : `Every ${interval} days`}${anchorSuffix}`;
     case "weekdays":
-      return "Every weekday (Mon–Fri)";
+      return `Every weekday (Mon–Fri)${anchorSuffix}`;
     case "weekly": {
       const dayName = WEEKDAY_NAMES[schedule.dayOfWeek ?? 2] ?? "Tuesday";
-      return interval === 1
-        ? `Every ${dayName}`
-        : `Every ${interval} weeks on ${dayName}`;
+      const base =
+        interval === 1
+          ? `Every ${dayName}`
+          : `Every ${interval} weeks on ${dayName}`;
+      return `${base}${anchorSuffix}`;
     }
     case "monthly": {
       const prefix = interval === 1 ? "Every month" : `Every ${interval} months`;
       if (schedule.monthlyRule === "last-day") {
-        return `Last day · ${prefix}`;
+        return `Last day · ${prefix}${anchorSuffix}`;
       }
       if (schedule.monthlyRule === "specific-day") {
-        return `${ordinal(schedule.dayOfMonth ?? 1)} · ${prefix}`;
+        return `${ordinal(schedule.dayOfMonth ?? 1)} · ${prefix}${anchorSuffix}`;
       }
-      return `1st day · ${prefix}`;
+      return `1st day · ${prefix}${anchorSuffix}`;
     }
     case "quarterly": {
-      if (schedule.monthlyRule === "last-day") return "Last day of quarter";
-      if (schedule.monthlyRule === "specific-day") {
-        return `${ordinal(schedule.dayOfMonth ?? 1)} of every quarter`;
+      if (schedule.monthlyRule === "last-day") {
+        return `Last day of quarter${anchorSuffix}`;
       }
-      return "1st day of every quarter";
+      if (schedule.monthlyRule === "specific-day") {
+        return `${ordinal(schedule.dayOfMonth ?? 1)} of every quarter${anchorSuffix}`;
+      }
+      return `1st day of every quarter${anchorSuffix}`;
     }
   }
+}
+
+export function resolveAnchor(
+  item: { recurrenceAnchor?: RecurrenceAnchorSetting } | undefined,
+  process: Pick<ProcessDoc, "schedule">
+): RecurrenceAnchor {
+  if (item?.recurrenceAnchor && item.recurrenceAnchor !== "inherit") {
+    return item.recurrenceAnchor;
+  }
+  return process.schedule?.recurrenceAnchor ?? "calendar";
+}
+
+/**
+ * Strictly-next date advancement primitive.
+ * Always returns a date strictly after `dueIso` (or null for on-demand),
+ * preserving phase for interval > 1 and preserving original month-end anchor days.
+ */
+export function advanceFromDueDate(
+  schedule: ProcessSchedule | undefined,
+  dueIso: string
+): string | null {
+  if (!schedule || schedule.frequency === "on-demand") {
+    return null;
+  }
+  const interval = Math.max(1, Math.round(schedule.interval || 1));
+  const baseDate = parseIsoUtc(dueIso);
+
+  if (schedule.frequency === "daily") {
+    return addDaysISO(dueIso, interval);
+  }
+
+  if (schedule.frequency === "weekdays") {
+    const cursor = new Date(baseDate.getTime());
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    while (cursor.getUTCDay() === 0 || cursor.getUTCDay() === 6) {
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    return toIsoUtc(cursor);
+  }
+
+  if (schedule.frequency === "weekly") {
+    const targetDow = schedule.dayOfWeek ?? 2;
+    const currentDow = baseDate.getUTCDay();
+    // Strictly after dueIso: if already on targetDow, advance 7 days
+    const rawDiff = (targetDow - currentDow + 7) % 7;
+    const daysToNext = rawDiff === 0 ? 7 : rawDiff;
+    const totalDays = daysToNext + 7 * (interval - 1);
+    return addDaysISO(dueIso, totalDays);
+  }
+
+  // Monthly or Quarterly: re-apply original dayOfMonth / last-day in target month (no Feb-28 drift)
+  const stepMonths =
+    schedule.frequency === "quarterly" ? 3 * interval : interval;
+  let year = baseDate.getUTCFullYear();
+  let month = baseDate.getUTCMonth() + stepMonths;
+  year += Math.floor(month / 12);
+  month = month % 12;
+  return toIsoUtc(resolveMonthDate(year, month, schedule));
+}
+
+export function computeNextDueDate(params: {
+  schedule: ProcessSchedule | undefined;
+  anchor: RecurrenceAnchor;
+  previousDueDate: string;
+  completionDate: string; // local YYYY-MM-DD
+}): string | null {
+  const base =
+    params.anchor === "completion"
+      ? params.completionDate
+      : params.previousDueDate;
+  return advanceFromDueDate(params.schedule, base);
+}
+
+/**
+ * Generates `count` strictly-next scheduled dates starting from `previousDueDate`
+ * without resetting phase for interval > 1.
+ */
+export function getNextScheduledDatesFrom(
+  schedule: ProcessSchedule | undefined,
+  previousDueDate: string,
+  count = 4
+): string[] {
+  if (!schedule || schedule.frequency === "on-demand") return [];
+  const out: string[] = [];
+  let cursor = previousDueDate;
+  for (let i = 0; i < count; i++) {
+    const next = advanceFromDueDate(schedule, cursor);
+    if (!next) break;
+    out.push(next);
+    cursor = next;
+  }
+  return out;
 }
 
 function resolveMonthDate(

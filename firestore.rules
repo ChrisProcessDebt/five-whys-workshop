@@ -477,6 +477,8 @@ service cloud.firestore {
           'launchDate',
           'status',
           'completedAt',
+          'recurrenceAnchor',
+          'spawnedNextRunId',
           'createdAt',
           'updatedAt',
           'streamStates'
@@ -497,6 +499,8 @@ service cloud.firestore {
         validStringLength(data.launchDate, 10, 25) &&
         data.status in ['In Progress', 'Awaiting Approval', 'Completed'] &&
         (!('completedAt' in data) || validStringLength(data.completedAt, 10, 40)) &&
+        (!('recurrenceAnchor' in data) || data.recurrenceAnchor in ['calendar', 'completion']) &&
+        (!('spawnedNextRunId' in data) || validStringLength(data.spawnedNextRunId, 1, 128)) &&
         validStringLength(data.createdAt, 10, 40) &&
         validStringLength(data.updatedAt, 10, 40) &&
         data.streamStates is map && data.streamStates.size() <= 30;

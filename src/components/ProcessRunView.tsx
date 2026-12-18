@@ -34,6 +34,12 @@ import type {
 } from "../types/process";
 import { addDaysISO, formatShortDate, generateId, todayISO } from "../utils/dates";
 import { getVisibleTasksForRun } from "../utils/processMerge";
+import {
+  hasLaterRunConsumedItem,
+  resolveStreamInstance,
+  resolveTaskInstance,
+} from "../utils/recurrence";
+import { computeNextDueDate } from "../utils/schedule";
 import { OneTimePanel } from "./OneTimePanel";
 import { resolveToolUrl, ToolBadgeList } from "./ProcessPickers";
 import { ProcessRunGraphSvg } from "./ProcessRunGraphSvg";
@@ -257,18 +263,53 @@ export function ProcessRunView({
     };
     const prevTask = currentState.tasks[taskId] ?? { completed: false };
     const nextCompleted = !prevTask.completed;
+    const today = todayISO();
+    const taskTemplate = stream.tasks.find((t) => t.id === taskId);
+    const inst = taskTemplate
+      ? resolveTaskInstance({
+          process,
+          stream,
+          task: taskTemplate,
+          run,
+          runs: siblingRuns,
+        })
+      : null;
+    const resolvedDue = inst?.dueDate ?? addDaysISO(run.launchDate, stream.dayOffset);
+    const resolvedAnchor = inst?.anchor ?? (process.schedule?.recurrenceAnchor ?? "calendar");
+    const computedNext = nextCompleted
+      ? computeNextDueDate({
+          schedule: process.schedule,
+          anchor: resolvedAnchor,
+          previousDueDate: resolvedDue,
+          completionDate: today,
+        })
+      : hasLaterRunConsumedItem({
+            processId: process.id,
+            streamId,
+            taskId,
+            runLaunchDate: run.launchDate,
+            runs: siblingRuns,
+          })
+        ? prevTask.nextDueDate ?? null
+        : null;
 
     const nextTaskState: TaskRunState = nextCompleted
       ? {
           completed: true,
           completedBy: currentUserLabel,
-          completedAt: todayISO(),
+          completedAt: today,
+          dueDate: resolvedDue,
+          anchor: resolvedAnchor,
+          ...(computedNext ? { nextDueDate: computedNext } : {}),
           ...(prevTask.checklistDone
             ? { checklistDone: prevTask.checklistDone }
             : {}),
         }
       : {
           completed: false,
+          dueDate: resolvedDue,
+          anchor: resolvedAnchor,
+          ...(computedNext ? { nextDueDate: computedNext } : {}),
           ...(prevTask.checklistDone
             ? { checklistDone: prevTask.checklistDone }
             : {}),
@@ -668,6 +709,13 @@ export function ProcessRunView({
                 {formatShortDate(nextRun.launchDate)}
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
+            ) : process.schedule?.recurrenceAnchor === "completion" ? (
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-[11px] text-indigo-600"
+                title="After-completion cadence: next run spawns automatically on completion"
+              >
+                Next run on completion
+              </span>
             ) : nextOpenDate ? (
               <button
                 type="button"
@@ -711,6 +759,7 @@ export function ProcessRunView({
         companyName={companyName}
         process={process}
         run={run}
+        runs={siblingRuns}
         selectedStreamId={selectedStreamId}
         onSelectStream={setSelectedStreamId}
         onToggleTask={(sId, tId) => void toggleTask(sId, tId)}
@@ -853,14 +902,29 @@ export function ProcessRunView({
               : null;
             const prereqDone =
               !prereq || run.streamStates[prereq.id]?.status === "Completed";
-            const targetDue = addDaysISO(run.launchDate, stream.dayOffset);
+            const streamInst = resolveStreamInstance({
+              process,
+              stream,
+              run,
+              runs: siblingRuns,
+            });
+            const targetDue = streamInst.dueDate;
             const hasDependents = process.streams.some(
               (other) => other.dependsOnStreamId === stream.id
             );
             const needsApproval = stream.requiresApproval || hasDependents;
             const isSelected = selectedStreamId === stream.id;
 
-            const runTasks = getVisibleTasksForRun(stream, run.launchDate);
+            const runTasks = getVisibleTasksForRun(stream, run.launchDate).filter(
+              (t) =>
+                resolveTaskInstance({
+                  process,
+                  stream,
+                  task: t,
+                  run,
+                  runs: siblingRuns,
+                }).visible
+            );
             const isStandaloneStream = runTasks.length === 0;
             const visibleTasks = onlyMyTasks
               ? runTasks.filter((t) =>
@@ -1120,7 +1184,18 @@ export function ProcessRunView({
                   )}
                   {visibleTasks.map((task) => {
                     const tState = state.tasks[task.id] ?? { completed: false };
-                    const taskDate = addDaysISO(run.launchDate, task.dayOffset);
+                    const taskInst = resolveTaskInstance({
+                      process,
+                      stream,
+                      task,
+                      run,
+                      runs: siblingRuns,
+                    });
+                    const taskDate = taskInst.dueDate;
+                    const isOverdue =
+                      taskInst.anchor === "calendar" &&
+                      !tState.completed &&
+                      taskDate < todayISO();
                     const hasMeta = Boolean(
                       task.instructions ||
                         task.linkUrl ||
@@ -1171,9 +1246,16 @@ export function ProcessRunView({
                                       />
                                     </>
                                   )}
-                                  <span>
+                                  <span
+                                    className={
+                                      isOverdue
+                                        ? "font-bold text-red-600"
+                                        : undefined
+                                    }
+                                  >
                                     · {formatShortDate(taskDate)} (
                                     {formatOffsetBadge(task.dayOffset)})
+                                    {isOverdue ? " · Overdue" : ""}
                                   </span>
                                 </span>
                                 {task.instructions && (

@@ -12,6 +12,8 @@ export type CadenceFrequency =
   | "monthly"
   | "quarterly";
 export type MonthlyRule = "first-day" | "last-day" | "specific-day";
+export type RecurrenceAnchor = "calendar" | "completion";
+export type RecurrenceAnchorSetting = RecurrenceAnchor | "inherit";
 
 export interface ProcessSchedule {
   frequency: CadenceFrequency;
@@ -19,6 +21,7 @@ export interface ProcessSchedule {
   dayOfWeek?: number; // 0 = Sun .. 6 = Sat
   monthlyRule?: MonthlyRule;
   dayOfMonth?: number; // 1..31
+  recurrenceAnchor?: RecurrenceAnchor; // absent = "calendar"
 }
 export type RunStatus = "In Progress" | "Awaiting Approval" | "Completed";
 export type StreamRunStatus =
@@ -70,6 +73,7 @@ export interface ProcessTaskTemplate {
   improvementFlag?: ImprovementFlag | null;
   addedAt?: string; // Local YYYY-MM-DD; runs with launchDate < addedAt hide this task
   sourceWorkshopId?: string;
+  recurrenceAnchor?: RecurrenceAnchorSetting; // inherit | calendar | completion
 }
 
 export interface OneTimeTask {
@@ -129,6 +133,7 @@ export interface ProcessStreamTemplate {
   requiresApproval: boolean;
   approverName?: string | null;
   improvementFlag?: ImprovementFlag | null;
+  recurrenceAnchor?: RecurrenceAnchorSetting; // inherit | calendar | completion
   tasks: ProcessTaskTemplate[];
 }
 
@@ -155,6 +160,9 @@ export interface TaskRunState {
   completedAt?: string;
   note?: string;
   checklistDone?: Record<string, boolean>;
+  dueDate?: string; // resolved local YYYY-MM-DD for this instance
+  nextDueDate?: string; // written on completion
+  anchor?: RecurrenceAnchor;
 }
 
 export interface StreamRunState {
@@ -163,6 +171,9 @@ export interface StreamRunState {
   completedAt?: string;
   note?: string;
   tasks: Record<string, TaskRunState>;
+  dueDate?: string;
+  nextDueDate?: string;
+  anchor?: RecurrenceAnchor;
 }
 
 export interface ProcessRunDoc {
@@ -173,6 +184,8 @@ export interface ProcessRunDoc {
   launchDate: string; // YYYY-MM-DD (T0)
   status: RunStatus;
   completedAt?: string;
+  recurrenceAnchor?: RecurrenceAnchor; // snapshot at launch
+  spawnedNextRunId?: string; // idempotency marker
   createdAt: string;
   updatedAt: string;
   streamStates: Record<string, StreamRunState>;

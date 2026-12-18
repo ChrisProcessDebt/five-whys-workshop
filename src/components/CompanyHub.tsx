@@ -26,6 +26,7 @@ import {
 import {
   addCompanyPerson,
   addCompanyTool,
+  advanceAfterRunCompleted,
   archiveProcessDoc,
   DEFAULT_COMPANY_TOOLS,
   inviteCollaborator,
@@ -57,7 +58,16 @@ import {
   toggleOneTimeStreamTask,
   toggleOneTimeTask,
 } from "../utils/processMerge";
-import { getNextScheduledDates } from "../utils/schedule";
+import {
+  hasLaterRunConsumedItem,
+  resolveStreamInstance,
+  resolveTaskInstance,
+} from "../utils/recurrence";
+import {
+  computeNextDueDate,
+  getNextScheduledDates,
+  getNextScheduledDatesFrom,
+} from "../utils/schedule";
 import { CompanyOverviewGraphSvg } from "./CompanyOverviewGraphSvg";
 import { ProcessBuilderModal } from "./ProcessBuilderModal";
 import { resolveToolUrl, ToolBadgeList } from "./ProcessPickers";
@@ -293,26 +303,32 @@ export function CompanyHub({
   }
 
   async function handleBatchScheduleRuns(proc: ProcessDoc, count = 4) {
+    if (proc.schedule?.recurrenceAnchor === "completion") return;
     setBusy(true);
     setError(null);
     try {
-      // Start after the latest existing run for this process so we never duplicate dates
       const existingDates = runs
         .filter((r) => r.processId === proc.id)
         .map((r) => r.launchDate)
         .sort();
-      const startFrom =
+      const dates =
         existingDates.length > 0
-          ? addDaysISO(existingDates[existingDates.length - 1], 1)
-          : todayISO();
-      const dates = getNextScheduledDates(proc.schedule, startFrom, count);
+          ? getNextScheduledDatesFrom(
+              proc.schedule,
+              existingDates[existingDates.length - 1],
+              count
+            )
+          : getNextScheduledDates(proc.schedule, todayISO(), count);
+      const runningList = [...runs];
       for (const dt of dates) {
-        await launchProcessRun({
+        const created = await launchProcessRun({
           companyId: activeCompanyId,
           process: proc,
           title: `${proc.name} — ${formatShortDate(dt)}`,
           launchDate: dt,
+          existingRuns: runningList,
         });
+        runningList.push(created);
       }
       setInfo(
         `Scheduled ${dates.length} upcoming runs for "${proc.name}" (${dates.map(formatShortDate).join(", ")}). Open any future run to start recording or check off workstreams early!`
@@ -471,14 +487,27 @@ export function CompanyHub({
       }
 
       let nextOpenDate: string | null = null;
+      const isCompletionAnchored =
+        effectiveSchedule?.recurrenceAnchor === "completion";
+      const hasOpenRun = procRuns.some((r) => r.status !== "Completed");
+
       if (effectiveSchedule && effectiveSchedule.frequency !== "on-demand") {
-        const existingDates = new Set(procRuns.map((r) => r.launchDate));
-        const candidates = getNextScheduledDates(
-          effectiveSchedule,
-          todayISO(),
-          12
-        );
-        nextOpenDate = candidates.find((dt) => !existingDates.has(dt)) ?? null;
+        if (isCompletionAnchored) {
+          nextOpenDate = hasOpenRun ? null : todayISO();
+        } else {
+          const existingDates = new Set(procRuns.map((r) => r.launchDate));
+          const sortedDates = [...existingDates].sort();
+          const candidates =
+            sortedDates.length > 0
+              ? getNextScheduledDatesFrom(
+                  effectiveSchedule,
+                  sortedDates[sortedDates.length - 1],
+                  6
+                )
+              : getNextScheduledDates(effectiveSchedule, todayISO(), 6);
+          nextOpenDate =
+            candidates.find((dt) => !existingDates.has(dt)) ?? null;
+        }
       }
 
       return {
@@ -498,6 +527,7 @@ export function CompanyHub({
         process: proc,
         title: `${proc.name} — ${formatShortDate(launchDate)}`,
         launchDate,
+        existingRuns: runs,
       });
       setSelectedRunId(created.id);
     } catch (err) {
@@ -539,6 +569,7 @@ export function CompanyHub({
       ownedByMe: boolean;
       tool: string;
       dueDate: string;
+      anchor: "calendar" | "completion";
       completed: boolean;
       blockedByName: string | null;
       blockedBySelf: boolean;
@@ -606,6 +637,13 @@ export function CompanyHub({
         const visibleRunTasks = getVisibleTasksForRun(s, r.launchDate);
         // Workstream WITHOUT sub-items: include the workstream itself as an actionable item!
         if (visibleRunTasks.length === 0) {
+          const streamInst = resolveStreamInstance({
+            process: proc,
+            stream: s,
+            run: r,
+            runs,
+          });
+          if (!streamInst.visible) continue;
           const effectiveOwner = streamOwner || proc.ownerName;
           items.push({
             run: r,
@@ -617,7 +655,8 @@ export function CompanyHub({
             ownerName: effectiveOwner,
             ownedByMe: isMe(effectiveOwner),
             tool: streamTool,
-            dueDate: addDaysISO(r.launchDate, s.dayOffset),
+            dueDate: streamInst.dueDate,
+            anchor: streamInst.anchor,
             completed: streamStatus === "Completed",
             blockedByName,
             blockedBySelf,
@@ -627,6 +666,14 @@ export function CompanyHub({
         }
 
         for (const t of visibleRunTasks) {
+          const taskInst = resolveTaskInstance({
+            process: proc,
+            stream: s,
+            task: t,
+            run: r,
+            runs,
+          });
+          if (!taskInst.visible) continue;
           const taskOwner =
             t.ownerName?.trim() || (t.ownerNames ?? []).join(", ").trim();
           const effectiveOwner = taskOwner || streamOwner || proc.ownerName;
@@ -645,7 +692,8 @@ export function CompanyHub({
               t.tool?.trim() ||
               (t.tools ?? []).join(", ").trim() ||
               streamTool,
-            dueDate: addDaysISO(r.launchDate, t.dayOffset),
+            dueDate: taskInst.dueDate,
+            anchor: taskInst.anchor,
             completed,
             blockedByName,
             blockedBySelf,
@@ -686,6 +734,9 @@ export function CompanyHub({
     let nextStreamStatus: "Pending" | "In Progress" | "Awaiting Approval" | "Completed";
     let nextTasks = currState.tasks;
 
+    const today = todayISO();
+    let nextStreamNextDue: string | undefined = currState.nextDueDate;
+
     if (taskId === null) {
       // Workstream with no sub-items: toggle stream completion directly
       const wasDone = currState.status === "Completed";
@@ -694,9 +745,44 @@ export function CompanyHub({
         : needsApproval
           ? "Awaiting Approval"
           : "Completed";
+      if (!wasDone) {
+        const computedNext = computeNextDueDate({
+          schedule: proc.schedule,
+          anchor: item.anchor,
+          previousDueDate: item.dueDate,
+          completionDate: today,
+        });
+        nextStreamNextDue = computedNext ?? undefined;
+      } else if (
+        !hasLaterRunConsumedItem({
+          processId: proc.id,
+          streamId,
+          taskId: null,
+          runLaunchDate: targetRun.launchDate,
+          runs,
+        })
+      ) {
+        nextStreamNextDue = undefined;
+      }
     } else {
       const prevTask = currState.tasks[taskId] ?? { completed: false };
       const nextCompleted = !prevTask.completed;
+      const computedNext = nextCompleted
+        ? computeNextDueDate({
+            schedule: proc.schedule,
+            anchor: item.anchor,
+            previousDueDate: item.dueDate,
+            completionDate: today,
+          })
+        : hasLaterRunConsumedItem({
+              processId: proc.id,
+              streamId,
+              taskId,
+              runLaunchDate: targetRun.launchDate,
+              runs,
+            })
+          ? prevTask.nextDueDate ?? null
+          : null;
 
       nextTasks = {
         ...currState.tasks,
@@ -704,22 +790,29 @@ export function CompanyHub({
           ? {
               completed: true,
               completedBy: userDisplayName,
-              completedAt: todayISO(),
+              completedAt: today,
+              dueDate: item.dueDate,
+              anchor: item.anchor,
+              ...(computedNext ? { nextDueDate: computedNext } : {}),
               ...(prevTask.checklistDone
                 ? { checklistDone: prevTask.checklistDone }
                 : {}),
             }
           : {
               completed: false,
+              dueDate: item.dueDate,
+              anchor: item.anchor,
+              ...(computedNext ? { nextDueDate: computedNext } : {}),
               ...(prevTask.checklistDone
                 ? { checklistDone: prevTask.checklistDone }
                 : {}),
             },
       };
 
+      const visibleInRun = getVisibleTasksForRun(stream, targetRun.launchDate);
       const allDone =
-        stream.tasks.length > 0 &&
-        stream.tasks.every((t) => nextTasks[t.id]?.completed);
+        visibleInRun.length > 0 &&
+        visibleInRun.every((t) => nextTasks[t.id]?.completed);
       nextStreamStatus = allDone
         ? needsApproval
           ? "Awaiting Approval"
@@ -732,11 +825,14 @@ export function CompanyHub({
       [streamId]: {
         status: nextStreamStatus,
         tasks: nextTasks,
+        ...(currState.dueDate ? { dueDate: currState.dueDate } : {}),
+        ...(currState.anchor ? { anchor: currState.anchor } : {}),
+        ...(nextStreamNextDue ? { nextDueDate: nextStreamNextDue } : {}),
         ...(currState.note ? { note: currState.note } : {}),
         ...(nextStreamStatus === "Completed"
           ? {
               approvedBy: currState.approvedBy || userDisplayName,
-              completedAt: currState.completedAt || todayISO(),
+              completedAt: currState.completedAt || today,
             }
           : {}),
       },
@@ -750,6 +846,7 @@ export function CompanyHub({
         (nextStreamStates[s.id]?.status ?? "Pending") === "Pending"
       ) {
         nextStreamStates[s.id] = {
+          ...nextStreamStates[s.id],
           status: "In Progress",
           tasks: nextStreamStates[s.id]?.tasks ?? {},
         };
@@ -766,14 +863,25 @@ export function CompanyHub({
         : ("In Progress" as const);
 
     const { completedAt: _prevRunCompletedAt, ...runWithoutCompleted } = targetRun;
-    await updateProcessRun(activeCompanyId, {
+    const updatedRun: ProcessRunDoc = {
       ...runWithoutCompleted,
       status: nextRunStatus,
       ...(nextRunStatus === "Completed"
-        ? { completedAt: targetRun.completedAt || todayISO() }
+        ? { completedAt: targetRun.completedAt || today }
         : {}),
       streamStates: nextStreamStates,
-    });
+    };
+    await updateProcessRun(activeCompanyId, updatedRun);
+
+    if (targetRun.status !== "Completed" && updatedRun.status === "Completed") {
+      await advanceAfterRunCompleted({
+        companyId: activeCompanyId,
+        process: proc,
+        completedRun: updatedRun,
+        existingRuns: runs,
+        completionDate: today,
+      });
+    }
   }
 
   // Group identical tasks/streams across active runs AND nest under Parent Process -> Workstream
@@ -1066,7 +1174,19 @@ export function CompanyHub({
         onStartNextOpen={(launchDate) =>
           void handleStartUpcomingEarly(activeRunProcess, launchDate)
         }
-        onUpdateRun={(updated) => updateProcessRun(activeCompanyId, updated)}
+        onUpdateRun={async (updated) => {
+          const prevStatus = activeRun.status;
+          await updateProcessRun(activeCompanyId, updated);
+          if (prevStatus !== "Completed" && updated.status === "Completed") {
+            await advanceAfterRunCompleted({
+              companyId: activeCompanyId,
+              process: activeRunProcess,
+              completedRun: updated,
+              existingRuns: runs,
+              completionDate: todayISO(),
+            });
+          }
+        }}
         onUpdateProcess={(updated) => saveProcessDoc(activeCompanyId, updated)}
         onBack={() => setSelectedRunId(null)}
         onLaunchWorkshop={(streamId, streamName, seedNote) =>
@@ -1696,6 +1816,22 @@ export function CompanyHub({
                                     : ""}
                                   Next due {formatShortDate(group.earliestDue)}
                                 </span>
+                                {group.openInstances.some(
+                                  (i) =>
+                                    i.anchor === "calendar" &&
+                                    i.dueDate < todayISO()
+                                ) && (
+                                  <span className="rounded bg-red-100 px-1.5 py-0.2 text-[10px] font-bold text-red-700">
+                                    Overdue
+                                  </span>
+                                )}
+                                {group.openInstances.some(
+                                  (i) => i.anchor === "completion"
+                                ) && (
+                                  <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700">
+                                    Open until completed
+                                  </span>
+                                )}
                                 {group.anyReadyForApproval ? (
                                   <span className="inline-flex items-center gap-1 rounded bg-blue-100 px-1.5 py-0.2 text-[10px] font-bold text-blue-800">
                                     <ShieldCheck className="h-2.5 w-2.5" />
@@ -1845,6 +1981,22 @@ export function CompanyHub({
                                       Next due{" "}
                                       {formatShortDate(group.earliestDue)}
                                     </span>
+                                    {group.openInstances.some(
+                                      (i) =>
+                                        i.anchor === "calendar" &&
+                                        i.dueDate < todayISO()
+                                    ) && (
+                                      <span className="rounded bg-red-100 px-1.5 py-0.2 text-[10px] font-bold text-red-700">
+                                        Overdue
+                                      </span>
+                                    )}
+                                    {group.openInstances.some(
+                                      (i) => i.anchor === "completion"
+                                    ) && (
+                                      <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700">
+                                        Open until completed
+                                      </span>
+                                    )}
                                     {group.anyReadyForApproval ? (
                                       <span className="inline-flex items-center gap-1 rounded bg-blue-100 px-1.5 py-0.2 text-[10px] font-bold text-blue-800">
                                         <ShieldCheck className="h-2.5 w-2.5" />
@@ -2126,9 +2278,15 @@ export function CompanyHub({
                     <button
                       type="button"
                       onClick={() => {
-                        const nextDate =
-                          getNextScheduledDates(proc.schedule, todayISO(), 1)[0] ??
-                          todayISO();
+                        const isCompletion =
+                          proc.schedule?.recurrenceAnchor === "completion";
+                        const nextDate = isCompletion
+                          ? todayISO()
+                          : getNextScheduledDates(
+                              proc.schedule,
+                              todayISO(),
+                              1
+                            )[0] ?? todayISO();
                         setLaunchingProcess(proc);
                         setRunTitle(
                           `${proc.name} — ${formatShortDate(nextDate)}`
@@ -2140,18 +2298,20 @@ export function CompanyHub({
                       <Play className="h-3.5 w-3.5" />
                       Start Live Run
                     </button>
-                    {proc.schedule && proc.schedule.frequency !== "on-demand" && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleBatchScheduleRuns(proc, 4)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
-                        title="Pre-schedule the next 4 recurring dates so you can record/work streams early"
-                      >
-                        <CalendarPlus className="h-3.5 w-3.5" />
-                        Schedule Next 4
-                      </button>
-                    )}
+                    {proc.schedule &&
+                      proc.schedule.frequency !== "on-demand" &&
+                      proc.schedule.recurrenceAnchor !== "completion" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleBatchScheduleRuns(proc, 4)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                          title="Pre-schedule the next 4 recurring dates so you can record/work streams early"
+                        >
+                          <CalendarPlus className="h-3.5 w-3.5" />
+                          Schedule Next 4
+                        </button>
+                      )}
                     <button
                       type="button"
                       disabled={busy}

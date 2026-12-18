@@ -21,6 +21,8 @@ import type {
   ProcessStatus,
   ProcessStreamTemplate,
   ProcessTaskTemplate,
+  RecurrenceAnchor,
+  RecurrenceAnchorSetting,
 } from "../types/process";
 import { addDaysISO, formatShortDate, generateId, todayISO } from "../utils/dates";
 import {
@@ -468,6 +470,32 @@ export function ProcessBuilderModal({
                 </>
               )}
             </div>
+
+            {schedule.frequency !== "on-demand" && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2.5 border-t border-slate-200/80 pt-2.5">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  Recurrence anchor:
+                  <select
+                    value={schedule.recurrenceAnchor ?? "calendar"}
+                    onChange={(e) =>
+                      setSchedule((prev) => ({
+                        ...prev,
+                        recurrenceAnchor: e.target.value as RecurrenceAnchor,
+                      }))
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800"
+                  >
+                    <option value="calendar">Fixed schedule</option>
+                    <option value="completion">After completion</option>
+                  </select>
+                </label>
+                <span className="text-[11px] text-slate-500">
+                  {(schedule.recurrenceAnchor ?? "calendar") === "completion"
+                    ? "One open instance; the next date is set from when you finish."
+                    : "Due dates stay pinned; early or late completion does not move the schedule."}
+                </span>
+              </div>
+            )}
           </div>
 
           <div>
@@ -688,6 +716,25 @@ export function ProcessBuilderModal({
                           </div>
                         </div>
                       )}
+                      {schedule.frequency !== "on-demand" && (
+                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                          Anchor:
+                          <select
+                            value={stream.recurrenceAnchor ?? "inherit"}
+                            onChange={(e) =>
+                              updateStream(stream.id, {
+                                recurrenceAnchor: e.target
+                                  .value as RecurrenceAnchorSetting,
+                              })
+                            }
+                            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                          >
+                            <option value="inherit">Inherit from process</option>
+                            <option value="calendar">Fixed schedule</option>
+                            <option value="completion">After completion</option>
+                          </select>
+                        </label>
+                      )}
                     </div>
 
                     {/* Individual Tasks inside this Workstream */}
@@ -867,6 +914,35 @@ export function ProcessBuilderModal({
                                     className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
                                   />
                                 </div>
+                                {schedule.frequency !== "on-demand" && (
+                                  <div className="sm:col-span-2 flex items-center gap-2 border-t border-slate-100 pt-2">
+                                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                                      Recurrence anchor:
+                                      <select
+                                        value={
+                                          task.recurrenceAnchor ?? "inherit"
+                                        }
+                                        onChange={(e) =>
+                                          updateTask(stream.id, task.id, {
+                                            recurrenceAnchor: e.target
+                                              .value as RecurrenceAnchorSetting,
+                                          })
+                                        }
+                                        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium"
+                                      >
+                                        <option value="inherit">
+                                          Inherit from process
+                                        </option>
+                                        <option value="calendar">
+                                          Fixed schedule
+                                        </option>
+                                        <option value="completion">
+                                          After completion
+                                        </option>
+                                      </select>
+                                    </label>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
