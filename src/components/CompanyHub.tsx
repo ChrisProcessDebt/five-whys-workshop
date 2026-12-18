@@ -131,6 +131,9 @@ export function CompanyHub({
   const [collapsedTrees, setCollapsedTrees] = useState<Record<string, boolean>>(
     {}
   );
+  const [collapsedTaskProcesses, setCollapsedTaskProcesses] = useState<
+    Record<string, boolean>
+  >({});
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1437,18 +1440,18 @@ export function CompanyHub({
         />
       )}
 
-      {/* My Tasks Panel (Grouped Across Runs — Zero Duplicates, Batchable + One-time items) */}
-      {(groupedMyTasks.openGroups.length > 0 ||
-        groupedMyTasks.completedGroups.length > 0 ||
-        allLiveRunTasks.length > 0 ||
-        openOneTimeHubItems.length > 0) && (
+      {/* My Tasks Panel (Includes ALL Active Processes, Collapsible, Grouped Across Runs + One-time items) */}
+      {visibleProcesses.length > 0 && (
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
                 {taskScope === "mine" ? "My Tasks" : "All Team Tasks"} (
-                {groupedMyTasks.openGroups.length} unique ·{" "}
-                {myOwnedTasks.filter((t) => !t.completed).length} open)
+                {groupedMyTasks.openGroups.length + openOneTimeHubItems.length}{" "}
+                unique ·{" "}
+                {myOwnedTasks.filter((t) => !t.completed).length +
+                  openOneTimeHubItems.length}{" "}
+                open)
               </h2>
               <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
                 <button
@@ -1475,95 +1478,193 @@ export function CompanyHub({
                 </button>
               </div>
             </div>
-            {groupedMyTasks.completedGroups.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowCompletedMyTasks((prev) => !prev)}
-                className="text-[11px] font-semibold text-slate-400 hover:text-slate-600"
-              >
-                {showCompletedMyTasks ? "Hide" : "Show"} Completed (
-                {groupedMyTasks.completedGroups.length})
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {visibleProcesses.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allCollapsed = visibleProcesses.every(
+                      (p) => collapsedTaskProcesses[p.id]
+                    );
+                    const next: Record<string, boolean> = {};
+                    for (const p of visibleProcesses) {
+                      next[p.id] = !allCollapsed;
+                    }
+                    setCollapsedTaskProcesses(next);
+                  }}
+                  className="text-[11px] font-semibold text-slate-400 hover:text-slate-700"
+                >
+                  {visibleProcesses.every((p) => collapsedTaskProcesses[p.id])
+                    ? "Expand All"
+                    : "Collapse All"}
+                </button>
+              )}
+              {groupedMyTasks.completedGroups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowCompletedMyTasks((prev) => !prev)}
+                  className="text-[11px] font-semibold text-slate-400 hover:text-slate-600"
+                >
+                  {showCompletedMyTasks ? "Hide" : "Show"} Completed (
+                  {groupedMyTasks.completedGroups.length})
+                </button>
+              )}
+            </div>
           </div>
 
-          {groupedMyTasks.byProcess.length === 0 &&
-          openOneTimeHubItems.length === 0 ? (
-            <p className="py-2 text-xs text-emerald-700">
-              ✓ All open items across active runs are complete.
-            </p>
-          ) : (
-            <div className="space-y-4">
-              {openOneTimeHubItems.length > 0 && (
-                <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3">
-                  <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-800">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    One-time Improvements &amp; Initiatives (
-                    {openOneTimeHubItems.length})
-                  </div>
-                  <ul className="divide-y divide-indigo-100">
-                    {openOneTimeHubItems.map((ot) => (
-                      <li
-                        key={`${ot.kind}_${ot.id}`}
-                        className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+          <div className="space-y-3">
+            {visibleProcesses.map((proc) => {
+              const procGroup = groupedMyTasks.byProcess.find(
+                (pg) => pg.processId === proc.id
+              );
+              const procOneTime = openOneTimeHubItems.filter(
+                (ot) => ot.process.id === proc.id
+              );
+              const treeInfo = processRunTrees.find(
+                (t) => t.process.id === proc.id
+              );
+              const procOpenRecurringCount = procGroup
+                ? procGroup.streams.reduce(
+                    (sum, sg) =>
+                      sum +
+                      sg.items.reduce(
+                        (s2, g) => s2 + g.openInstances.length,
+                        0
+                      ),
+                    0
+                  )
+                : 0;
+              const totalProcOpen =
+                procOpenRecurringCount + procOneTime.length;
+              const isCollapsed = Boolean(collapsedTaskProcesses[proc.id]);
+
+              return (
+                <div
+                  key={proc.id}
+                  className="rounded-xl border border-slate-100 bg-slate-50/40 px-3 py-2"
+                >
+                  {/* Collapsible Parent Process Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedTaskProcesses((prev) => ({
+                          ...prev,
+                          [proc.id]: !prev[proc.id],
+                        }))
+                      }
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-bold text-slate-900 hover:text-sky-700"
+                    >
+                      {isCollapsed ? (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      )}
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                      <span className="truncate">{proc.name}</span>
+                      <span
+                        className={`ml-1 rounded-full px-2 py-0.2 text-[10px] font-bold ${
+                          totalProcOpen > 0
+                            ? "bg-sky-100 text-sky-800"
+                            : "bg-emerald-50 text-emerald-700"
+                        }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleHubOneTimeItem(ot)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
-                        >
-                          <Circle className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                          <span className="truncate font-semibold text-slate-800">
-                            {ot.title}
-                          </span>
-                        </button>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200">
-                            {ot.process.name}
-                            {ot.streamName ? ` · ${ot.streamName}` : ""}
-                          </span>
-                          {ot.tool && company && (
-                            <ToolBadgeList
-                              company={company}
-                              toolText={ot.tool}
-                              variant="pill"
-                            />
-                          )}
-                          {ot.targetDate && (
-                            <span className="text-[10px] text-slate-500">
-                              Target {formatShortDate(ot.targetDate)}
-                            </span>
-                          )}
-                          {ot.sourceWorkshopId && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleOpenSourceWorkshop(
-                                  ot.sourceWorkshopId!
-                                )
-                              }
-                              className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-200"
-                            >
-                              5-Whys ↗
-                            </button>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {groupedMyTasks.byProcess.map((procGroup) => (
-                <div key={procGroup.processId}>
-                  {/* Parent Process Tree Header */}
-                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                    <FolderOpen className="h-3.5 w-3.5 text-sky-600" />
-                    <span>{procGroup.processName}</span>
+                        {totalProcOpen > 0
+                          ? `${totalProcOpen} open`
+                          : "Caught up"}
+                      </span>
+                    </button>
+
+                    {treeInfo?.nextOpenDate && procOpenRecurringCount === 0 && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleStartUpcomingEarly(
+                            proc,
+                            treeInfo.nextOpenDate!
+                          )
+                        }
+                        className="rounded-lg bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                      >
+                        Start {formatShortDate(treeInfo.nextOpenDate)} Run
+                      </button>
+                    )}
                   </div>
 
-                  {/* Nested Workstreams & Tasks under Parent Process */}
-                  <div className="ml-2 border-l-2 border-slate-200 pl-3 space-y-2.5">
-                    {procGroup.streams.map((streamGroup) => {
+                  {/* Nested One-time + Workstreams & Tasks under Parent Process */}
+                  {!isCollapsed && (
+                    <div className="mt-2 ml-2 border-l-2 border-slate-200 pl-3 space-y-2.5">
+                      {procOneTime.length > 0 && (
+                        <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 px-2.5 py-2">
+                          <div className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-indigo-800">
+                            <Sparkles className="h-3 w-3" />
+                            One-time ({procOneTime.length})
+                          </div>
+                          <ul className="divide-y divide-indigo-100">
+                            {procOneTime.map((ot) => (
+                              <li
+                                key={`${ot.kind}_${ot.id}`}
+                                className="flex flex-wrap items-center justify-between gap-2 py-1"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleToggleHubOneTimeItem(ot)
+                                  }
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
+                                >
+                                  <Circle className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                                  <span className="truncate font-semibold text-slate-800">
+                                    {ot.title}
+                                  </span>
+                                </button>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                  {ot.streamName && (
+                                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200">
+                                      {ot.streamName}
+                                    </span>
+                                  )}
+                                  {ot.tool && company && (
+                                    <ToolBadgeList
+                                      company={company}
+                                      toolText={ot.tool}
+                                      variant="pill"
+                                    />
+                                  )}
+                                  {ot.targetDate && (
+                                    <span className="text-[10px] text-slate-500">
+                                      Target {formatShortDate(ot.targetDate)}
+                                    </span>
+                                  )}
+                                  {ot.sourceWorkshopId && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleOpenSourceWorkshop(
+                                          ot.sourceWorkshopId!
+                                        )
+                                      }
+                                      className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-200"
+                                    >
+                                      5-Whys ↗
+                                    </button>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {(!procGroup || procGroup.streams.length === 0) &&
+                        procOneTime.length === 0 && (
+                          <p className="py-1 text-[11px] text-slate-400">
+                            No open tasks in active runs for this process.
+                          </p>
+                        )}
+
+                      {(procGroup?.streams ?? []).map((streamGroup) => {
                       const isSingleStandalone =
                         streamGroup.items.length === 1 &&
                         streamGroup.items[0].isStandaloneStream;
@@ -1863,12 +1964,13 @@ export function CompanyHub({
                           </ul>
                         </div>
                       );
-                    })}
-                  </div>
+                      })}
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
 
           {showCompletedMyTasks && groupedMyTasks.completedGroups.length > 0 && (
             <div className="mt-3 border-t border-slate-100 pt-2">

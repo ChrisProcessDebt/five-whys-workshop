@@ -6,6 +6,12 @@ Append a new entry at the top of this file every time a release is built and dep
 
 ## Release History
 
+### 2026-12-18 — Collapsible All-Processes My Tasks & Key Rotation
+- **Targets:** `hosting`, GitHub `main`
+- **Summary:**
+  - Updated **My Tasks** (`CompanyHub.tsx`) to include **all** active processes (including caught-up processes and standalone one-time initiatives), nested each process's one-time items under its own Parent Process header, and made every process collapsible with **Collapse All / Expand All** and quick **Start Next Run** actions.
+  - Moved Firebase Web API key into gitignored `.env.local` (`74655dc`) and rotated to a restricted key.
+
 ### 2026-12-18 — Merging 5-Whys Workshop into Company Process System
 - **Targets:** `firestore:rules`, `hosting`, GitHub `main`
 - **Summary:**
