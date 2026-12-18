@@ -15,9 +15,16 @@ npm run dev
 ```
 
 - Starts the Vite dev server (default `http://localhost:5173`).
-- Optional `.env.local` for Gemini API key:
+- Required `.env.local` (gitignored — copy from `.env.example` and fill in your Firebase Web App config):
   ```env
-  VITE_GEMINI_API_KEY=your_key_here
+  VITE_FIREBASE_API_KEY=your_firebase_web_api_key
+  VITE_FIREBASE_AUTH_DOMAIN=five-whys-workshop.firebaseapp.com
+  VITE_FIREBASE_PROJECT_ID=five-whys-workshop
+  VITE_FIREBASE_STORAGE_BUCKET=five-whys-workshop.firebasestorage.app
+  VITE_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
+  VITE_FIREBASE_APP_ID=your_firebase_app_id
+  VITE_FIREBASE_MEASUREMENT_ID=your_measurement_id
+  VITE_GEMINI_API_KEY=optional_gemini_key
   ```
   *(Users can also enter a runtime Gemini API key directly in the top bar **Gemini Key** button; it is stored in `localStorage`.)*
 
