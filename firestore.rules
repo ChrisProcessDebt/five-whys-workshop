@@ -142,7 +142,12 @@ service cloud.firestore {
           'candidateWhyQuestions',
           'rawSolutions',
           'stage3SubStep',
-          'timerEndsAt'
+          'timerEndsAt',
+          'companyId',
+          'origin',
+          'mode',
+          'handedOffAt',
+          'handoffResults'
         ]) &&
         hasRequiredFields([
           'roomCode',
@@ -172,7 +177,12 @@ service cloud.firestore {
         (!('candidateWhyQuestions' in data) || isValidList(data.candidateWhyQuestions, 10)) &&
         (!('rawSolutions' in data) || isValidList(data.rawSolutions, 100)) &&
         (!('stage3SubStep' in data) || data.stage3SubStep in ['brainstorm', 'ranking']) &&
-        (!('timerEndsAt' in data) || isNullableString(data.timerEndsAt, 40));
+        (!('timerEndsAt' in data) || isNullableString(data.timerEndsAt, 40)) &&
+        (!('companyId' in data) || validStringLength(data.companyId, 1, 128)) &&
+        (!('origin' in data) || data.origin is map) &&
+        (!('mode' in data) || data.mode in ['solo', 'team']) &&
+        (!('handedOffAt' in data) || validStringLength(data.handedOffAt, 10, 40)) &&
+        (!('handoffResults' in data) || isValidList(data.handoffResults, 50));
     }
 
     function isValidParticipant(data) {
@@ -311,26 +321,40 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
+    function canAccessWorkspaceData(wsData) {
+      return ('companyId' in wsData && wsData.companyId is string && wsData.companyId.size() > 0)
+        ? isCompanyMember(wsData.companyId)
+        : isAuthenticated();
+    }
+
+    function canAccessWorkspace(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        canAccessWorkspaceData(
+          get(/databases/$(database)/documents/workspaces/$(workspaceId)).data
+        );
+    }
+
     match /workspaces/{workspaceId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidWorkspace(request.resource.data);
-      allow update: if isAuthenticated() &&
+      allow read: if resource == null ? isAuthenticated() : canAccessWorkspaceData(resource.data);
+      allow create: if isValidWorkspace(request.resource.data) &&
+        canAccessWorkspaceData(request.resource.data);
+      allow update: if canAccessWorkspaceData(resource.data) &&
         isValidWorkspace(request.resource.data) &&
-        areImmutableFieldsUnchanged(['roomCode', 'createdAt']);
-      allow delete: if isAuthenticated();
+        areImmutableFieldsUnchanged(['roomCode', 'createdAt', 'companyId']);
+      allow delete: if canAccessWorkspaceData(resource.data);
 
       match /participants/{participantId} {
-        allow read: if isAuthenticated();
-        allow create: if isAuthenticated() && isValidParticipant(request.resource.data);
-        allow update: if isAuthenticated() && isValidParticipant(request.resource.data);
-        allow delete: if isAuthenticated();
+        allow read: if canAccessWorkspace(workspaceId);
+        allow create: if canAccessWorkspace(workspaceId) && isValidParticipant(request.resource.data);
+        allow update: if canAccessWorkspace(workspaceId) && isValidParticipant(request.resource.data);
+        allow delete: if canAccessWorkspace(workspaceId);
       }
 
       match /tracks/{trackId} {
-        allow read: if isAuthenticated();
-        allow create: if isAuthenticated() && isValidTrack(request.resource.data);
-        allow update: if isAuthenticated() && isValidTrack(request.resource.data);
-        allow delete: if isAuthenticated();
+        allow read: if canAccessWorkspace(workspaceId);
+        allow create: if canAccessWorkspace(workspaceId) && isValidTrack(request.resource.data);
+        allow update: if canAccessWorkspace(workspaceId) && isValidTrack(request.resource.data);
+        allow delete: if canAccessWorkspace(workspaceId);
       }
     }
 
@@ -414,7 +438,10 @@ service cloud.firestore {
           'createdAt',
           'updatedAt',
           'streams',
-          'linkedWorkshopId'
+          'oneTimeTasks',
+          'oneTimeStreams',
+          'linkedWorkshopId',
+          'linkedWorkshopIds'
         ]) &&
         hasRequiredFields([
           'name',
@@ -436,7 +463,10 @@ service cloud.firestore {
         validStringLength(data.createdAt, 10, 40) &&
         validStringLength(data.updatedAt, 10, 40) &&
         isValidList(data.streams, 25) &&
-        isNullableString(data.linkedWorkshopId, 128);
+        (!('oneTimeTasks' in data) || isValidList(data.oneTimeTasks, 100)) &&
+        (!('oneTimeStreams' in data) || isValidList(data.oneTimeStreams, 30)) &&
+        isNullableString(data.linkedWorkshopId, 128) &&
+        (!('linkedWorkshopIds' in data) || isValidList(data.linkedWorkshopIds, 50));
     }
 
     function isValidProcessRun(data) {

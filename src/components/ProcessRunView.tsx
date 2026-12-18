@@ -33,6 +33,8 @@ import type {
   TaskRunState,
 } from "../types/process";
 import { addDaysISO, formatShortDate, generateId, todayISO } from "../utils/dates";
+import { getVisibleTasksForRun } from "../utils/processMerge";
+import { OneTimePanel } from "./OneTimePanel";
 import { resolveToolUrl, ToolBadgeList } from "./ProcessPickers";
 import { ProcessRunGraphSvg } from "./ProcessRunGraphSvg";
 
@@ -49,7 +51,12 @@ interface ProcessRunViewProps {
   onUpdateRun: (updated: ProcessRunDoc) => Promise<void>;
   onUpdateProcess: (updated: ProcessDoc) => Promise<void>;
   onBack: () => void;
-  onLaunchWorkshop: () => void;
+  onLaunchWorkshop: (
+    streamId?: string,
+    streamName?: string,
+    seedNote?: string
+  ) => void;
+  onOpenSourceWorkshop?: (workshopId: string) => void;
 }
 
 const STREAM_BORDER: Record<StreamColor, string> = {
@@ -79,6 +86,7 @@ export function ProcessRunView({
   onUpdateProcess,
   onBack,
   onLaunchWorkshop,
+  onOpenSourceWorkshop,
 }: ProcessRunViewProps) {
   const [selectedStreamId, setSelectedStreamId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"streams" | "by-tool">("streams");
@@ -159,7 +167,7 @@ export function ProcessRunView({
         run.streamStates[stream.id]?.status ??
         (stream.dependsOnStreamId ? "Pending" : "In Progress");
 
-      for (const task of stream.tasks) {
+      for (const task of getVisibleTasksForRun(stream, run.launchDate)) {
         const effectiveOwner = task.ownerName || stream.ownerName;
         if (onlyMyTasks && !isOwnedByMe(effectiveOwner)) continue;
         const rawTools =
@@ -271,9 +279,10 @@ export function ProcessRunView({
       [taskId]: nextTaskState,
     };
 
+    const visibleInRun = getVisibleTasksForRun(stream, run.launchDate);
     const allTasksDone =
-      stream.tasks.length > 0 &&
-      stream.tasks.every((t) => nextTasks[t.id]?.completed);
+      visibleInRun.length > 0 &&
+      visibleInRun.every((t) => nextTasks[t.id]?.completed);
 
     const hasDependents = process.streams.some(
       (other) => other.dependsOnStreamId === stream.id
@@ -543,12 +552,35 @@ export function ProcessRunView({
     await onUpdateProcess(updatedProcess);
   }
 
-  const totalTasks = process.streams.reduce((sum, s) => sum + s.tasks.length, 0);
+  async function handleAddFlagToOneTime(
+    streamName: string,
+    note: string,
+    ownerName: string
+  ) {
+    const newOneTime = {
+      id: generateId("ott"),
+      title: note.trim() || `Improve ${streamName}`,
+      ownerName: ownerName || currentUserLabel,
+      streamTag: streamName,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    };
+    await onUpdateProcess({
+      ...process,
+      oneTimeTasks: [...(process.oneTimeTasks ?? []), newOneTime],
+    });
+  }
+
+  const totalTasks = process.streams.reduce(
+    (sum, s) => sum + getVisibleTasksForRun(s, run.launchDate).length,
+    0
+  );
   const completedTasks = process.streams.reduce(
     (sum, s) =>
       sum +
-      s.tasks.filter((t) => run.streamStates[s.id]?.tasks[t.id]?.completed)
-        .length,
+      getVisibleTasksForRun(s, run.launchDate).filter(
+        (t) => run.streamStates[s.id]?.tasks[t.id]?.completed
+      ).length,
     0
   );
   const pct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
@@ -656,14 +688,23 @@ export function ProcessRunView({
 
           <button
             type="button"
-            onClick={onLaunchWorkshop}
+            onClick={() => onLaunchWorkshop()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
           >
             <Wrench className="h-3.5 w-3.5" />
-            Run 5-Whys Workshop
+            Analyse with 5-Whys
           </button>
         </div>
       </div>
+
+      {/* Top Process-Level One-time Panel (separate from weekly runs) */}
+      <OneTimePanel
+        company={company}
+        process={process}
+        currentUserLabel={currentUserLabel}
+        onUpdateProcess={onUpdateProcess}
+        onOpenWorkshop={onOpenSourceWorkshop}
+      />
 
       {/* Multi-Level Process Flow SVG Graph */}
       <ProcessRunGraphSvg
@@ -819,12 +860,13 @@ export function ProcessRunView({
             const needsApproval = stream.requiresApproval || hasDependents;
             const isSelected = selectedStreamId === stream.id;
 
-            const isStandaloneStream = stream.tasks.length === 0;
+            const runTasks = getVisibleTasksForRun(stream, run.launchDate);
+            const isStandaloneStream = runTasks.length === 0;
             const visibleTasks = onlyMyTasks
-              ? stream.tasks.filter((t) =>
+              ? runTasks.filter((t) =>
                   isOwnedByMe(t.ownerName || stream.ownerName)
                 )
-              : stream.tasks;
+              : runTasks;
             if (
               onlyMyTasks &&
               (isStandaloneStream
@@ -942,7 +984,33 @@ export function ProcessRunView({
                         <span>{stream.improvementFlag.note}</span>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2 text-[11px] font-semibold">
+                    <div className="flex flex-wrap shrink-0 items-center gap-2 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleAddFlagToOneTime(
+                            stream.name,
+                            stream.improvementFlag?.note ?? "",
+                            stream.ownerName
+                          )
+                        }
+                        className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-indigo-700 hover:bg-indigo-50"
+                      >
+                        + One-time List
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onLaunchWorkshop(
+                            stream.id,
+                            stream.name,
+                            stream.improvementFlag?.note ?? ""
+                          )
+                        }
+                        className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-amber-900 hover:bg-amber-100"
+                      >
+                        Analyse with 5-Whys
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -1251,12 +1319,13 @@ export function ProcessRunView({
                                   const checked = Boolean(
                                     tState.checklistDone?.[String(idx)]
                                   );
-                                  const isStandaloneStream = stream.tasks.length === 0;
+                                  const runTasks = getVisibleTasksForRun(stream, run.launchDate);
+            const isStandaloneStream = runTasks.length === 0;
             const visibleTasks = onlyMyTasks
-              ? stream.tasks.filter((t) =>
+              ? runTasks.filter((t) =>
                   isOwnedByMe(t.ownerName || stream.ownerName)
                 )
-              : stream.tasks;
+              : runTasks;
             if (
               onlyMyTasks &&
               (isStandaloneStream

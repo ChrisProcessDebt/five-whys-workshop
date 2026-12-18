@@ -27,8 +27,10 @@ Database: **`five-whys-db`** (Cloud Firestore Enterprise Edition, region `nam5`,
 | `cadence` | `string` | Human-readable schedule summary (e.g., `"Every weekday (Mon–Fri)"`). |
 | `schedule` | `ProcessSchedule` *(optional)* | `{ frequency: "on-demand" \| "daily" \| "weekdays" \| "weekly" \| "monthly" \| "quarterly", interval, dayOfWeek?, monthlyRule?, dayOfMonth? }`. |
 | `status` | `"Active" \| "Draft" \| "Needs Improvement" \| "Archived"` | Deleting a process soft-archives it (`"Archived"`). |
-| `streams` | `ProcessStreamTemplate[]` | Parallel workstreams with `id`, `name`, `color`, `ownerName`, `tool`, `dayOffset`, `dependsOnStreamId`, `requiresApproval`, `approverName`, `improvementFlag`, and `tasks[]`. |
-| `linkedWorkshopId` | `string \| null` | Optional linked 5-Whys workshop session ID. |
+| `streams` | `ProcessStreamTemplate[]` | Parallel recurring workstreams (`tasks[]` support optional `addedAt` local `YYYY-MM-DD` so newly added recurring tasks never alter past or in-progress runs, plus `sourceWorkshopId`). |
+| `oneTimeTasks` | `OneTimeTask[]` *(optional)* | Process-level one-time improvement tasks (`id`, `title`, `ownerName`, `tool?`, `streamTag?`, `completed`, `completedBy?`, `completedAt?`, `createdAt`, `sourceWorkshopId?`). Never copied into recurring runs. |
+| `oneTimeStreams` | `OneTimeStream[]` *(optional)* | Process-level one-time initiatives (`id`, `name`, `color`, `ownerName`, `startDate`, `targetDate`, `status`, `completedAt?`, `sourceWorkshopId?`, `tasks[]`). Run once; plotted once on `CompanyOverviewGraphSvg`. |
+| `linkedWorkshopId` / `linkedWorkshopIds` | `string \| null` / `string[]` | Linked 5-Whys workshop session IDs. |
 | `createdAt` / `updatedAt` | `string` | ISO timestamps. |
 
 ### 3. `companies/{companyId}/runs/{runId}`
@@ -47,7 +49,7 @@ Database: **`five-whys-db`** (Cloud Firestore Enterprise Edition, region `nam5`,
 
 ## Part 2: 5-Whys Workshop Collections
 
-1. **`workspaces/{workspaceId}`** — Root workshop doc (`roomCode`, `stage`, `simulatedToday`, `anonymousMode`, `rawProblems`, `clusteredProblems`, `coreProblem`, `whyChain`, `primaryThemeVotes`, `currentWhyQuestion`, `currentWhyResponses`, `candidateWhyQuestions`).
+1. **`workspaces/{workspaceId}`** — Root workshop doc (`roomCode`, `stage`, `simulatedToday`, `anonymousMode`, `rawProblems`, `clusteredProblems`, `coreProblem`, `whyChain`, `primaryThemeVotes`, `currentWhyQuestion`, `currentWhyResponses`, `candidateWhyQuestions`, plus company-scoped fields `companyId?`, `origin?`, `mode?: "solo" | "team"`, `handedOffAt?`, `handoffResults?`). **Privacy:** when `companyId` is present, `firestore.rules` restricts read/write on the workspace and its `participants`/`tracks` subcollections strictly to members of that company.
 2. **`workspaces/{workspaceId}/participants/{participantId}`** — Team members (`displayName`, `phoneNumber`, `pin`, `role: "facilitator" | "member"`, `activeTrackId` enforcing strict `1/1` WIP capacity).
 3. **`workspaces/{workspaceId}/tracks/{trackId}`** — Action tracks (`theme`, `title`, `expectedImpact`, `rankings`, `bordaScore`, `firstPlaceVotes`, `status`, `ownerId`, `startDate`, `targetDate`, `driftScore`, `laneDirection`, `requiresApproval`, `dependsOnTrackId`, `approvalRequest`, `lessonLearnedNote`, `checkIns[]`).
 4. **`sms_queue/{jobId}`** — Top-level SMS check-in queue (`workspaceId`, `trackId`, `ownerId`, `phoneNumber`, `cadence`, `nextCheckInDate`, `status`, `lastMessage`) with IDs scoped as `sms_${workspaceId}_${trackId}`.

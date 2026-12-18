@@ -21,6 +21,8 @@ import {
   type ParticipantDoc,
   type SmsQueueJob,
   type TrackDoc,
+  type WorkshopMode,
+  type WorkshopOrigin,
   type WorkspaceDoc,
   type WorkspaceSnapshot,
 } from "../types/v5";
@@ -264,6 +266,10 @@ export async function createWorkspaceSession(params: {
   facilitatorName: string;
   phoneNumber: string;
   pin: string;
+  companyId?: string;
+  origin?: WorkshopOrigin;
+  mode?: WorkshopMode;
+  teamMembers?: Array<{ displayName: string }>;
 }): Promise<{ workspaceId: string; participantId: string; roomCode: string }> {
   const mode = await ensureBackendReady();
   const workspaceId = generateId("ws");
@@ -295,6 +301,9 @@ export async function createWorkspaceSession(params: {
     rawSolutions: [],
     stage3SubStep: "brainstorm",
     timerEndsAt: null,
+    ...(params.companyId ? { companyId: params.companyId } : {}),
+    ...(params.origin ? { origin: params.origin } : {}),
+    ...(params.mode ? { mode: params.mode } : {}),
   };
 
   const facilitator: ParticipantDoc = {
@@ -306,6 +315,26 @@ export async function createWorkspaceSession(params: {
     activeTrackId: null,
   };
 
+  // For company team workshops, pre-seed other active company members as participants
+  const extraParticipants: ParticipantDoc[] =
+    params.mode === "team" && params.teamMembers?.length
+      ? params.teamMembers
+          .filter(
+            (m) =>
+              m.displayName.trim().length > 0 &&
+              m.displayName.trim().toLowerCase() !==
+                facilitator.displayName.toLowerCase()
+          )
+          .map((m) => ({
+            id: generateId("p"),
+            displayName: m.displayName.trim(),
+            phoneNumber: "",
+            pin: "0000",
+            role: "member" as const,
+            activeTrackId: null,
+          }))
+      : [];
+
   if (mode === "firestore") {
     try {
       const batch = writeBatch(db);
@@ -314,6 +343,12 @@ export async function createWorkspaceSession(params: {
         doc(db, "workspaces", workspaceId, "participants", participantId),
         stripId(facilitator)
       );
+      for (const extra of extraParticipants) {
+        batch.set(
+          doc(db, "workspaces", workspaceId, "participants", extra.id),
+          stripId(extra)
+        );
+      }
       await batch.commit();
       return { workspaceId, participantId, roomCode };
     } catch (err) {
@@ -324,10 +359,80 @@ export async function createWorkspaceSession(params: {
 
   const store = readLocalStore();
   store.workspaces[workspaceId] = workspace;
-  store.participants[workspaceId] = { [participantId]: facilitator };
+  const participantMap: Record<string, ParticipantDoc> = {
+    [participantId]: facilitator,
+  };
+  for (const extra of extraParticipants) {
+    participantMap[extra.id] = extra;
+  }
+  store.participants[workspaceId] = participantMap;
   store.tracks[workspaceId] = {};
   writeLocalStore(store, workspaceId);
   return { workspaceId, participantId, roomCode };
+}
+
+/**
+ * Ensures a signed-in company member has a participant record in a company-scoped
+ * workshop without needing a guest PIN.
+ */
+export async function ensureCompanyWorkshopParticipant(params: {
+  workspaceId: string;
+  displayName: string;
+}): Promise<ParticipantDoc> {
+  const mode = await ensureBackendReady();
+  const cleanName = params.displayName.trim() || "Team Member";
+
+  if (mode === "firestore") {
+    try {
+      const colRef = collection(
+        db,
+        "workspaces",
+        params.workspaceId,
+        "participants"
+      );
+      const snap = await getDocs(colRef);
+      const existing = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }) as ParticipantDoc)
+        .find(
+          (p) => p.displayName.toLowerCase() === cleanName.toLowerCase()
+        );
+      if (existing) return existing;
+
+      const created: ParticipantDoc = {
+        id: generateId("p"),
+        displayName: cleanName,
+        phoneNumber: "",
+        pin: "0000",
+        role: snap.empty ? "facilitator" : "member",
+        activeTrackId: null,
+      };
+      await setDoc(
+        doc(db, "workspaces", params.workspaceId, "participants", created.id),
+        stripId(created)
+      );
+      return created;
+    } catch (err) {
+      console.warn("Firestore ensureCompanyWorkshopParticipant fallback:", err);
+    }
+  }
+
+  const store = readLocalStore();
+  const map = store.participants[params.workspaceId] ?? {};
+  const existing = Object.values(map).find(
+    (p) => p.displayName.toLowerCase() === cleanName.toLowerCase()
+  );
+  if (existing) return existing;
+  const created: ParticipantDoc = {
+    id: generateId("p"),
+    displayName: cleanName,
+    phoneNumber: "",
+    pin: "0000",
+    role: Object.keys(map).length === 0 ? "facilitator" : "member",
+    activeTrackId: null,
+  };
+  store.participants[params.workspaceId] = { ...map, [created.id]: created };
+  writeLocalStore(store, params.workspaceId);
+  return created;
 }
 
 export async function findWorkspaceByRoomCode(

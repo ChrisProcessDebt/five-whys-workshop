@@ -12,6 +12,7 @@ import {
   Wifi,
 } from "lucide-react";
 import { CompanyAuthGate } from "./components/CompanyAuthGate";
+import { CompanyHandoffStage } from "./components/CompanyHandoffStage";
 import { CompanyHub } from "./components/CompanyHub";
 import { LobbyView } from "./components/LobbyView";
 import { SmsSimulatorDrawer } from "./components/SmsSimulatorDrawer";
@@ -23,6 +24,7 @@ import { auth, FIRESTORE_DATABASE_ID } from "./lib/firebase";
 import { signOutUser } from "./services/authService";
 import { resolveUserCompanies } from "./services/companyService";
 import {
+  ensureCompanyWorkshopParticipant,
   loadSampleWorkspace,
   subscribeWorkspace,
   updateWorkspaceDoc,
@@ -41,12 +43,19 @@ function parseWorkspaceIdFromUrl(): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-const STAGES: Array<{ num: StageNumber; label: string }> = [
+const GUEST_STAGES: Array<{ num: StageNumber; label: string }> = [
   { num: 1, label: "1. Problem Intake" },
   { num: 2, label: "2. 5 Whys Loop" },
   { num: 3, label: "3. Action & Ranking" },
   { num: 4, label: "4. Calendar & Drift" },
   { num: 5, label: "5. SMS & Export" },
+];
+
+const COMPANY_STAGES: Array<{ num: StageNumber; label: string }> = [
+  { num: 1, label: "1. Problem Intake" },
+  { num: 2, label: "2. 5 Whys Loop" },
+  { num: 3, label: "3. Action & Ranking" },
+  { num: 4, label: "4. Send to Plan" },
 ];
 
 export function App() {
@@ -163,6 +172,23 @@ export function App() {
     return unsub;
   }, [workspaceId]);
 
+  // Auto-join signed-in company members opening a company-linked workshop directly
+  useEffect(() => {
+    if (!directWsId || workspaceId || !isRealSignedInUser || !authUser) return;
+    const displayName =
+      authUser.displayName || authUser.email?.split("@")[0] || "Team Member";
+    void ensureCompanyWorkshopParticipant({
+      workspaceId: directWsId,
+      displayName,
+    })
+      .then((p) => {
+        enterWorkspace(directWsId, p.id);
+      })
+      .catch(() => {
+        // Non-company or inaccessible guest room falls back to LobbyView
+      });
+  }, [directWsId, workspaceId, isRealSignedInUser, authUser]);
+
   function enterWorkspace(wsId: string, pId: string) {
     setWorkspaceId(wsId);
     setParticipantId(pId);
@@ -241,6 +267,9 @@ export function App() {
   }
 
   const workspace = snapshot.workspace;
+  const isCompanyWorkshop = Boolean(workspace?.companyId);
+  const isSoloWorkshop = workspace?.mode === "solo";
+  const activeStages = isCompanyWorkshop ? COMPANY_STAGES : GUEST_STAGES;
   const currentParticipant =
     snapshot.participants.find((p) => p.id === participantId) ??
     snapshot.participants[0] ??
@@ -331,42 +360,48 @@ export function App() {
 
             {workspace && currentParticipant && (
               <>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyJoinLink()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-bold text-slate-800 hover:bg-slate-100"
-                  title="Copy Join Link"
-                >
-                  {copiedLink ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5 text-slate-400" />
-                  )}
-                  {workspace.roomCode}
-                </button>
+                {!isSoloWorkshop && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyJoinLink()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-bold text-slate-800 hover:bg-slate-100"
+                    title="Copy Join Link"
+                  >
+                    {copiedLink ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 text-slate-400" />
+                    )}
+                    {workspace.roomCode}
+                  </button>
+                )}
 
-                <select
-                  aria-label="Switch Active Perspective"
-                  value={currentParticipant.id}
-                  onChange={(e) => handleSwitchParticipant(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
-                >
-                  {snapshot.participants.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      View As: {p.displayName}
-                      {p.role === "facilitator" ? " (Facilitator)" : ""}
-                    </option>
-                  ))}
-                </select>
+                {!isSoloWorkshop && snapshot.participants.length > 1 && (
+                  <select
+                    aria-label="Switch Active Perspective"
+                    value={currentParticipant.id}
+                    onChange={(e) => handleSwitchParticipant(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                  >
+                    {snapshot.participants.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        View As: {p.displayName}
+                        {p.role === "facilitator" ? " (Facilitator)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => setSmsDrawerOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                >
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  Simulator
-                </button>
+                {!isCompanyWorkshop && (
+                  <button
+                    type="button"
+                    onClick={() => setSmsDrawerOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    Simulator
+                  </button>
+                )}
               </>
             )}
 
@@ -392,7 +427,7 @@ export function App() {
         {workspaceId && workspace && currentParticipant && (
           <div className="border-t border-slate-100 bg-slate-50/70">
             <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-4 py-2">
-              {STAGES.map((st) => {
+              {activeStages.map((st) => {
                 const isActive =
                   st.num === 5
                     ? smsDrawerOpen
@@ -477,6 +512,17 @@ export function App() {
               tracks={snapshot.tracks}
               currentParticipant={currentParticipant}
             />
+          ) : isCompanyWorkshop ? (
+            <CompanyHandoffStage
+              workspace={workspace}
+              tracks={snapshot.tracks}
+              currentUserName={
+                authUser?.displayName ||
+                authUser?.email?.split("@")[0] ||
+                currentParticipant.displayName
+              }
+              onBackToCompany={handleReturnHome}
+            />
           ) : (
             <Stage4ExecutionBoard
               workspace={workspace}
@@ -521,8 +567,8 @@ export function App() {
         )}
       </main>
 
-      {/* Stage 5: Two-Way SMS Simulator & Calendar Time-Skip Drawer */}
-      {workspaceId && workspace && currentParticipant && (
+      {/* Stage 5: Two-Way SMS Simulator & Calendar Time-Skip Drawer (guest/demo workshops only) */}
+      {workspaceId && workspace && currentParticipant && !isCompanyWorkshop && (
         <SmsSimulatorDrawer
           open={smsDrawerOpen}
           onClose={() => setSmsDrawerOpen(false)}

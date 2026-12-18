@@ -18,6 +18,25 @@ export type CheckInType =
   | "adopted"
   | "ruled-out";
 export type SmsJobStatus = "scheduled" | "sent" | "replied" | "missed";
+export type WorkshopMode = "solo" | "team";
+
+export type WorkshopOrigin =
+  | { type: "new-problem" }
+  | {
+      type: "process";
+      processId: string;
+      processName?: string;
+      streamId?: string;
+      streamName?: string;
+    };
+
+export interface HandoffResultLink {
+  actionTitle: string;
+  processId: string;
+  processName: string;
+  destination: "one-time-stream" | "one-time-task" | "recurring-task";
+  streamName?: string;
+}
 
 export interface RawSubmission {
   authorId: string;
@@ -72,6 +91,12 @@ export interface WorkspaceDoc {
   rawSolutions?: RawSubmission[];
   stage3SubStep?: "brainstorm" | "ranking";
   timerEndsAt?: string | null;
+  // Company-scoped 5-Whys analysis metadata
+  companyId?: string;
+  origin?: WorkshopOrigin;
+  mode?: WorkshopMode;
+  handedOffAt?: string;
+  handoffResults?: HandoffResultLink[];
 }
 
 export interface ParticipantDoc {

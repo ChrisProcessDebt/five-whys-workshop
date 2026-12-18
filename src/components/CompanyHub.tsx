@@ -36,15 +36,27 @@ import {
   subscribeCompanyWorkspace,
   updateProcessRun,
 } from "../services/companyService";
-import { createWorkspaceSession, updateWorkspaceDoc } from "../services/dataService";
+import {
+  createWorkspaceSession,
+  ensureCompanyWorkshopParticipant,
+  updateWorkspaceDoc,
+} from "../services/dataService";
 import type {
   CompanyDoc,
   ProcessDoc,
   ProcessRunDoc,
   ProcessSchedule,
 } from "../types/process";
+import type { WorkshopMode, WorkshopOrigin } from "../types/v5";
 import { addDaysISO, formatShortDate, todayISO } from "../utils/dates";
 import { createPodcastDeliveryTemplate } from "../utils/podcastTemplate";
+import {
+  countOpenOneTimeItems,
+  getVisibleTasksForRun,
+  toggleOneTimeStreamComplete,
+  toggleOneTimeStreamTask,
+  toggleOneTimeTask,
+} from "../utils/processMerge";
 import { getNextScheduledDates } from "../utils/schedule";
 import { CompanyOverviewGraphSvg } from "./CompanyOverviewGraphSvg";
 import { ProcessBuilderModal } from "./ProcessBuilderModal";
@@ -96,6 +108,17 @@ export function CompanyHub({
   const [newToolUrl, setNewToolUrl] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [showCompletedMyTasks, setShowCompletedMyTasks] = useState(false);
+  const [analysisLaunchTarget, setAnalysisLaunchTarget] = useState<
+    | { type: "new-problem" }
+    | {
+        type: "process";
+        proc: ProcessDoc;
+        streamId?: string;
+        streamName?: string;
+        seedNote?: string;
+      }
+    | null
+  >(null);
   const [approvalModalTarget, setApprovalModalTarget] = useState<{
     runId: string;
     processId: string;
@@ -300,42 +323,84 @@ export function CompanyHub({
     }
   }
 
-  async function handleFixWithWorkshop(proc: ProcessDoc) {
+  async function handleLaunchCompanyAnalysis(mode: WorkshopMode) {
+    if (!analysisLaunchTarget || !company) return;
     setBusy(true);
     setError(null);
     try {
+      const origin: WorkshopOrigin =
+        analysisLaunchTarget.type === "new-problem"
+          ? { type: "new-problem" }
+          : {
+              type: "process",
+              processId: analysisLaunchTarget.proc.id,
+              processName: analysisLaunchTarget.proc.name,
+              ...(analysisLaunchTarget.streamId
+                ? { streamId: analysisLaunchTarget.streamId }
+                : {}),
+              ...(analysisLaunchTarget.streamName
+                ? { streamName: analysisLaunchTarget.streamName }
+                : {}),
+            };
+
       const session = await createWorkspaceSession({
         facilitatorName: userDisplayName,
         phoneNumber: "",
-        pin: "1111",
+        pin: "0000",
+        companyId: activeCompanyId,
+        origin,
+        mode,
+        teamMembers: mode === "team" ? company.members : undefined,
       });
-      await updateWorkspaceDoc(session.workspaceId, {
-        rawProblems: [
-          {
-            authorId: session.participantId,
-            text: `Process friction in "${proc.name}": ${proc.description || "Needs root-cause review."}`,
+
+      if (analysisLaunchTarget.type === "process") {
+        const { proc, streamName, seedNote } = analysisLaunchTarget;
+        const focusLabel = streamName
+          ? `${proc.name} → ${streamName}`
+          : proc.name;
+        const problemText = seedNote?.trim()
+          ? `Process friction in "${focusLabel}": ${seedNote.trim()}`
+          : `Process friction in "${focusLabel}": ${proc.description || "Needs root-cause review."}`;
+
+        await updateWorkspaceDoc(session.workspaceId, {
+          rawProblems: [{ authorId: session.participantId, text: problemText }],
+          coreProblem: {
+            title: seedNote?.trim()
+              ? `${streamName || proc.name}: ${seedNote.trim().slice(0, 70)}`
+              : `Improve ${focusLabel}`,
+            summary: seedNote?.trim() || proc.description || focusLabel,
+            status: "Open",
+            startDate: todayISO(),
+            targetDate: addDaysISO(todayISO(), 14),
           },
-        ],
-        coreProblem: {
-          title: `Improve ${proc.name}`,
-          summary: proc.description || `Process improvement for ${proc.name}`,
-          status: "Open",
-          startDate: todayISO(),
-          targetDate: todayISO(),
-        },
-      });
-      await saveProcessDoc(activeCompanyId, {
-        ...proc,
-        linkedWorkshopId: session.workspaceId,
-      });
+        });
+        const existingLinked = proc.linkedWorkshopIds ?? [];
+        await saveProcessDoc(activeCompanyId, {
+          ...proc,
+          linkedWorkshopId: session.workspaceId,
+          linkedWorkshopIds: existingLinked.includes(session.workspaceId)
+            ? existingLinked
+            : [...existingLinked, session.workspaceId],
+        });
+      }
+
+      setAnalysisLaunchTarget(null);
       onOpenWorkshop(session.workspaceId, session.participantId);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not launch workshop."
+        err instanceof Error ? err.message : "Could not launch 5-Whys analysis."
       );
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleOpenSourceWorkshop(workshopId: string) {
+    const p = await ensureCompanyWorkshopParticipant({
+      workspaceId: workshopId,
+      displayName: userDisplayName,
+    });
+    onOpenWorkshop(workshopId, p.id);
   }
 
   const allActiveProcesses = processes.filter((p) => p.status !== "Archived");
@@ -535,8 +600,9 @@ export function CompanyHub({
         const streamTool =
           s.tool?.trim() || (s.tools ?? []).join(", ").trim();
 
+        const visibleRunTasks = getVisibleTasksForRun(s, r.launchDate);
         // Workstream WITHOUT sub-items: include the workstream itself as an actionable item!
-        if (s.tasks.length === 0) {
+        if (visibleRunTasks.length === 0) {
           const effectiveOwner = streamOwner || proc.ownerName;
           items.push({
             run: r,
@@ -557,7 +623,7 @@ export function CompanyHub({
           continue;
         }
 
-        for (const t of s.tasks) {
+        for (const t of visibleRunTasks) {
           const taskOwner =
             t.ownerName?.trim() || (t.ownerNames ?? []).join(", ").trim();
           const effectiveOwner = taskOwner || streamOwner || proc.ownerName;
@@ -853,6 +919,128 @@ export function CompanyHub({
     };
   }, [myOwnedTasks]);
 
+  const openOneTimeHubItems = useMemo(() => {
+    const meLower = userDisplayName.toLowerCase();
+    const firstWord = meLower.split(" ")[0];
+    const emailLower = (user.email ?? "").toLowerCase();
+    const emailPrefix = emailLower.split("@")[0] ?? "";
+    const isMe = (ownerStr?: string) => {
+      if (!ownerStr) return false;
+      const lower = ownerStr.toLowerCase();
+      return (
+        lower === "me" ||
+        lower.includes(meLower) ||
+        (firstWord.length >= 3 && lower.includes(firstWord)) ||
+        (emailPrefix.length >= 3 && lower.includes(emailPrefix)) ||
+        (emailLower !== "" && lower.includes(emailLower))
+      );
+    };
+
+    const result: Array<{
+      kind: "one-time-task" | "one-time-stream-task" | "one-time-stream";
+      id: string;
+      process: ProcessDoc;
+      streamId?: string;
+      streamName?: string;
+      title: string;
+      ownerName: string;
+      tool?: string;
+      targetDate?: string;
+      sourceWorkshopId?: string;
+    }> = [];
+
+    for (const proc of allActiveProcesses) {
+      for (const ot of proc.oneTimeTasks ?? []) {
+        if (ot.completed) continue;
+        if (taskScope === "mine" && !isMe(ot.ownerName)) continue;
+        result.push({
+          kind: "one-time-task",
+          id: ot.id,
+          process: proc,
+          streamName: ot.streamTag,
+          title: ot.title,
+          ownerName: ot.ownerName,
+          tool: ot.tool,
+          sourceWorkshopId: ot.sourceWorkshopId,
+        });
+      }
+      for (const ots of proc.oneTimeStreams ?? []) {
+        if (ots.status === "Completed") continue;
+        if (ots.tasks.length === 0) {
+          if (taskScope === "mine" && !isMe(ots.ownerName)) continue;
+          result.push({
+            kind: "one-time-stream",
+            id: ots.id,
+            process: proc,
+            streamId: ots.id,
+            streamName: ots.name,
+            title: ots.name,
+            ownerName: ots.ownerName,
+            tool: ots.tool,
+            targetDate: ots.targetDate,
+            sourceWorkshopId: ots.sourceWorkshopId,
+          });
+        } else {
+          for (const t of ots.tasks) {
+            if (t.completed) continue;
+            const effOwner = t.ownerName || ots.ownerName;
+            if (taskScope === "mine" && !isMe(effOwner)) continue;
+            result.push({
+              kind: "one-time-stream-task",
+              id: t.id,
+              process: proc,
+              streamId: ots.id,
+              streamName: ots.name,
+              title: t.title,
+              ownerName: effOwner,
+              tool: t.tool || ots.tool,
+              targetDate: ots.targetDate,
+              sourceWorkshopId: ots.sourceWorkshopId,
+            });
+          }
+        }
+      }
+    }
+    return result;
+  }, [allActiveProcesses, taskScope, userDisplayName, user.email]);
+
+  async function handleToggleHubOneTimeItem(
+    item: (typeof openOneTimeHubItems)[number]
+  ) {
+    const today = todayISO();
+    if (item.kind === "one-time-task") {
+      await saveProcessDoc(activeCompanyId, {
+        ...item.process,
+        oneTimeTasks: toggleOneTimeTask(
+          item.process.oneTimeTasks ?? [],
+          item.id,
+          userDisplayName,
+          today
+        ),
+      });
+    } else if (item.kind === "one-time-stream-task" && item.streamId) {
+      await saveProcessDoc(activeCompanyId, {
+        ...item.process,
+        oneTimeStreams: toggleOneTimeStreamTask(
+          item.process.oneTimeStreams ?? [],
+          item.streamId,
+          item.id,
+          userDisplayName,
+          today
+        ),
+      });
+    } else if (item.kind === "one-time-stream") {
+      await saveProcessDoc(activeCompanyId, {
+        ...item.process,
+        oneTimeStreams: toggleOneTimeStreamComplete(
+          item.process.oneTimeStreams ?? [],
+          item.id,
+          today
+        ),
+      });
+    }
+  }
+
   const activeRun = runs.find((r) => r.id === selectedRunId) ?? null;
   const activeRunProcess = activeRun
     ? processes.find((p) => p.id === activeRun.processId) ?? null
@@ -878,7 +1066,16 @@ export function CompanyHub({
         onUpdateRun={(updated) => updateProcessRun(activeCompanyId, updated)}
         onUpdateProcess={(updated) => saveProcessDoc(activeCompanyId, updated)}
         onBack={() => setSelectedRunId(null)}
-        onLaunchWorkshop={() => void handleFixWithWorkshop(activeRunProcess)}
+        onLaunchWorkshop={(streamId, streamName, seedNote) =>
+          setAnalysisLaunchTarget({
+            type: "process",
+            proc: activeRunProcess,
+            streamId,
+            streamName,
+            seedNote,
+          })
+        }
+        onOpenSourceWorkshop={(wsId) => void handleOpenSourceWorkshop(wsId)}
       />
     );
   }
@@ -962,6 +1159,14 @@ export function CompanyHub({
             >
               <Sparkles className="h-3.5 w-3.5" />
               Add Podcast Delivery Blueprint
+            </button>
+            <button
+              type="button"
+              onClick={() => setAnalysisLaunchTarget({ type: "new-problem" })}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+              New Problem (5-Whys)
             </button>
             <button
               type="button"
@@ -1232,10 +1437,11 @@ export function CompanyHub({
         />
       )}
 
-      {/* My Tasks Panel (Grouped Across Runs — Zero Duplicates, Batchable) */}
+      {/* My Tasks Panel (Grouped Across Runs — Zero Duplicates, Batchable + One-time items) */}
       {(groupedMyTasks.openGroups.length > 0 ||
         groupedMyTasks.completedGroups.length > 0 ||
-        allLiveRunTasks.length > 0) && (
+        allLiveRunTasks.length > 0 ||
+        openOneTimeHubItems.length > 0) && (
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -1281,12 +1487,72 @@ export function CompanyHub({
             )}
           </div>
 
-          {groupedMyTasks.byProcess.length === 0 ? (
+          {groupedMyTasks.byProcess.length === 0 &&
+          openOneTimeHubItems.length === 0 ? (
             <p className="py-2 text-xs text-emerald-700">
               ✓ All open items across active runs are complete.
             </p>
           ) : (
             <div className="space-y-4">
+              {openOneTimeHubItems.length > 0 && (
+                <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-800">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    One-time Improvements &amp; Initiatives (
+                    {openOneTimeHubItems.length})
+                  </div>
+                  <ul className="divide-y divide-indigo-100">
+                    {openOneTimeHubItems.map((ot) => (
+                      <li
+                        key={`${ot.kind}_${ot.id}`}
+                        className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleHubOneTimeItem(ot)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
+                        >
+                          <Circle className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                          <span className="truncate font-semibold text-slate-800">
+                            {ot.title}
+                          </span>
+                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200">
+                            {ot.process.name}
+                            {ot.streamName ? ` · ${ot.streamName}` : ""}
+                          </span>
+                          {ot.tool && company && (
+                            <ToolBadgeList
+                              company={company}
+                              toolText={ot.tool}
+                              variant="pill"
+                            />
+                          )}
+                          {ot.targetDate && (
+                            <span className="text-[10px] text-slate-500">
+                              Target {formatShortDate(ot.targetDate)}
+                            </span>
+                          )}
+                          {ot.sourceWorkshopId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleOpenSourceWorkshop(
+                                  ot.sourceWorkshopId!
+                                )
+                              }
+                              className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-200"
+                            >
+                              5-Whys ↗
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {groupedMyTasks.byProcess.map((procGroup) => (
                 <div key={procGroup.processId}>
                   {/* Parent Process Tree Header */}
@@ -1696,6 +1962,11 @@ export function CompanyHub({
                         <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700">
                           {proc.cadence}
                         </span>
+                        {countOpenOneTimeItems(proc) > 0 && (
+                          <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                            {countOpenOneTimeItems(proc)} One-time
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1 text-xs text-slate-600">
                         {proc.description}
@@ -1782,11 +2053,13 @@ export function CompanyHub({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleFixWithWorkshop(proc)}
+                      onClick={() =>
+                        setAnalysisLaunchTarget({ type: "process", proc })
+                      }
                       className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
                     >
                       <Wrench className="h-3.5 w-3.5" />
-                      Fix with 5-Whys
+                      Analyse with 5-Whys
                     </button>
                   </div>
                 </div>
@@ -2014,6 +2287,76 @@ export function CompanyHub({
             />
           );
         })()}
+
+      {/* Modal: Start Company 5-Whys Analysis (Solo vs Team) */}
+      {analysisLaunchTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setAnalysisLaunchTarget(null)}
+        >
+          <div
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                {analysisLaunchTarget.type === "new-problem"
+                  ? "New Problem → One Initiative"
+                  : `Improve Process · ${analysisLaunchTarget.proc.name}`}
+              </span>
+              <h3 className="mt-1.5 text-base font-bold text-slate-900">
+                How would you like to run this 5-Whys analysis?
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Private to <strong>{company?.name}</strong> members. At the end,
+                your ranked actions branch straight into your company plan.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleLaunchCompanyAnalysis("solo")}
+                className="rounded-xl border-2 border-indigo-200 bg-indigo-50/50 p-4 text-left transition hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-50"
+              >
+                <span className="block text-sm font-bold text-indigo-950">
+                  Just Me (Solo)
+                </span>
+                <span className="mt-1 block text-[11px] text-slate-600">
+                  Skip voting &amp; timers. Write directly with Gemini
+                  synthesis, then send actions to plan.
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleLaunchCompanyAnalysis("team")}
+                className="rounded-xl border-2 border-sky-200 bg-sky-50/50 p-4 text-left transition hover:border-sky-400 hover:bg-sky-50 disabled:opacity-50"
+              >
+                <span className="block text-sm font-bold text-sky-950">
+                  With My Team
+                </span>
+                <span className="mt-1 block text-[11px] text-slate-600">
+                  Full collaborative room with company members, voting, and
+                  Borda stack ranking.
+                </span>
+              </button>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setAnalysisLaunchTarget(null)}
+                className="rounded-xl border border-slate-300 px-4 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Launch Live Process Run */}
       {launchingProcess && (

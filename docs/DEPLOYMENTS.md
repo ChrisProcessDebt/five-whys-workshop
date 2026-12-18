@@ -6,6 +6,15 @@ Append a new entry at the top of this file every time a release is built and dep
 
 ## Release History
 
+### 2026-12-18 — Merging 5-Whys Workshop into Company Process System
+- **Targets:** `firestore:rules`, `hosting`, GitHub `main`
+- **Summary:**
+  - Implemented `docs/superpowers/specs/2026-12-18-five-whys-company-merge-design.md`:
+    - Added **one-time vs. recurring** distinction at both workstream (`oneTimeStreams`) and task (`oneTimeTasks`) level, plus `addedAt` filtering on recurring tasks so past/in-progress runs never change (`src/utils/processMerge.ts` + Vitest suite).
+    - Added top-of-process **One-time** panel (`OneTimePanel.tsx`), **ProcessBuilderModal** one-time editors, Improvement Flag `+ One-time List` / `Analyse with 5-Whys` actions, and one-time workstream plotting on `CompanyOverviewGraphSvg.tsx`.
+    - Added company-scoped **Solo ("Just Me") vs. Team** 5-Whys launch from Company Hub ("New Problem (5-Whys)" and process cards) and **Send to Plan** hand-off (`CompanyHandoffStage.tsx`) supporting Path 1 (one initiative under a parent process or Standalone On-Demand process) and Path 2 (per-action one-time task or recurring step).
+    - Restricted Firestore read/write of company-linked `workspaces` and their subcollections strictly to members of `companyId` (`firestore.rules`), and surfaced open one-time items in **My Tasks** + open count badges on process cards.
+
 ### 2026-12-17 — Documentation Suite (`docs/`)
 - **Targets:** Repository (`docs/`)
 - **Summary:** Created `docs/` folder with `README.md`, `ARCHITECTURE.md`, `DATA_MODEL.md`, `BUILD_AND_DEPLOY.md`, and `DEPLOYMENTS.md` to document codebase structure, Firestore schema, and deployment workflow.

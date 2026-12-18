@@ -36,6 +36,7 @@ export function Stage2WhyLoop({
   const [error, setError] = useState<string | null>(null);
 
   const isFacilitator = currentParticipant.role === "facilitator";
+  const isSolo = workspace.mode === "solo";
   const depth = workspace.whyChain.length + 1;
   const currentQuestion =
     workspace.currentWhyQuestion ||
@@ -355,18 +356,28 @@ export function Stage2WhyLoop({
                     <p className="text-sm font-medium text-slate-800">
                       {cand.question}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => void handleVoteCandidate(cand.id)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-                        voted
-                          ? "border-sky-600 bg-sky-600 text-white"
-                          : "border-slate-300 text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      <ThumbsUp className="h-3.5 w-3.5" />
-                      {cand.votes.length}
-                    </button>
+                    {isSolo ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleAdvanceToNextWhy(cand.question)}
+                        className="shrink-0 rounded-lg bg-sky-600 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-700"
+                      >
+                        Ask This
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleVoteCandidate(cand.id)}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                          voted
+                            ? "border-sky-600 bg-sky-600 text-white"
+                            : "border-slate-300 text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <ThumbsUp className="h-3.5 w-3.5" />
+                        {cand.votes.length}
+                      </button>
+                    )}
                   </div>
                 );
               })}

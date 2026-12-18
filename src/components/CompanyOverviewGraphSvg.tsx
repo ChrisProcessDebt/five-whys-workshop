@@ -106,6 +106,11 @@ export function CompanyOverviewGraphSvg({
         dates.push(addDaysISO(item.nextOpenDate, Math.min(0, span.min)));
         dates.push(addDaysISO(item.nextOpenDate, Math.max(0, span.max)));
       }
+      for (const ots of item.process.oneTimeStreams ?? []) {
+        if (ots.startDate) dates.push(ots.startDate);
+        if (ots.targetDate) dates.push(ots.targetDate);
+        if (ots.completedAt) dates.push(ots.completedAt);
+      }
     }
     dates.sort();
     const minD = addDaysISO(dates[0], -1);
@@ -359,6 +364,75 @@ export function CompanyOverviewGraphSvg({
                         r={4.5}
                         fill={stroke}
                         stroke="#ffffff"
+                        strokeWidth={1.5}
+                      />
+                    </g>
+                  );
+                })}
+
+                {/* One-time Workstreams (plot once between startDate and target/completed date) */}
+                {(proc.oneTimeStreams ?? []).map((ots) => {
+                  const isDone = ots.status === "Completed";
+                  const endIso =
+                    isDone && ots.completedAt ? ots.completedAt : ots.targetDate;
+                  const x1 = Math.max(LEFT_PAD + 8, dateToX(ots.startDate));
+                  const x2 = Math.max(x1 + 24, dateToX(endIso));
+                  const otStroke = isDone ? "#10b981" : "#6366f1";
+                  const doneCount = ots.tasks.filter((t) => t.completed).length;
+                  const info: HoverInfo = {
+                    title: `${ots.name} (One-time)`,
+                    subtitle: `${proc.name} · ${formatShortDate(ots.startDate)} → ${formatShortDate(endIso)} · ${
+                      ots.tasks.length > 0
+                        ? `${doneCount}/${ots.tasks.length} tasks`
+                        : ots.status
+                    }`,
+                    badge: isDone ? "Completed" : "One-time",
+                    color: otStroke,
+                  };
+                  return (
+                    <g
+                      key={ots.id}
+                      onMouseEnter={() => setHoverInfo(info)}
+                      onMouseLeave={() => setHoverInfo(null)}
+                    >
+                      <path
+                        d={cubicCurve(Math.max(LEFT_PAD, x1 - 12), COMPANY_Y, x1, laneY)}
+                        fill="none"
+                        stroke={otStroke}
+                        strokeWidth={1.8}
+                        strokeDasharray={isDone ? undefined : "4 3"}
+                      />
+                      <line
+                        x1={x1}
+                        y1={laneY}
+                        x2={x2}
+                        y2={laneY}
+                        stroke={otStroke}
+                        strokeWidth={3}
+                        strokeDasharray={isDone ? undefined : "4 3"}
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d={cubicCurve(x2, laneY, x2 + 12, COMPANY_Y)}
+                        fill="none"
+                        stroke={isDone ? "#10b981" : "#cbd5e1"}
+                        strokeWidth={isDone ? 2 : 1.3}
+                        strokeDasharray={isDone ? undefined : "3 3"}
+                      />
+                      <circle
+                        cx={x1}
+                        cy={laneY}
+                        r={3.5}
+                        fill={otStroke}
+                        stroke="#ffffff"
+                        strokeWidth={1.2}
+                      />
+                      <circle
+                        cx={x2}
+                        cy={laneY}
+                        r={3.5}
+                        fill={isDone ? "#10b981" : "#ffffff"}
+                        stroke={otStroke}
                         strokeWidth={1.5}
                       />
                     </g>

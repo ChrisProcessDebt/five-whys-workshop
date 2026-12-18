@@ -68,6 +68,52 @@ export interface ProcessTaskTemplate {
   linkUrl?: string;
   checklist?: string[];
   improvementFlag?: ImprovementFlag | null;
+  addedAt?: string; // Local YYYY-MM-DD; runs with launchDate < addedAt hide this task
+  sourceWorkshopId?: string;
+}
+
+export interface OneTimeTask {
+  id: string;
+  title: string;
+  ownerName: string;
+  ownerNames?: string[];
+  tool?: string;
+  tools?: string[];
+  streamTag?: string;
+  completed: boolean;
+  completedBy?: string;
+  completedAt?: string; // Local YYYY-MM-DD
+  createdAt: string;
+  sourceWorkshopId?: string;
+}
+
+export interface OneTimeStreamTask {
+  id: string;
+  title: string;
+  ownerName: string;
+  ownerNames?: string[];
+  tool?: string;
+  tools?: string[];
+  completed: boolean;
+  completedBy?: string;
+  completedAt?: string; // Local YYYY-MM-DD
+}
+
+export interface OneTimeStream {
+  id: string;
+  name: string;
+  color: StreamColor;
+  ownerName: string;
+  ownerNames?: string[];
+  tool?: string;
+  tools?: string[];
+  startDate: string; // YYYY-MM-DD
+  targetDate: string; // YYYY-MM-DD
+  status: "In Progress" | "Completed";
+  completedAt?: string; // Local YYYY-MM-DD
+  createdAt: string;
+  sourceWorkshopId?: string;
+  tasks: OneTimeStreamTask[];
 }
 
 export interface ProcessStreamTemplate {
@@ -97,7 +143,10 @@ export interface ProcessDoc {
   createdAt: string;
   updatedAt: string;
   streams: ProcessStreamTemplate[];
+  oneTimeTasks?: OneTimeTask[];
+  oneTimeStreams?: OneTimeStream[];
   linkedWorkshopId: string | null;
+  linkedWorkshopIds?: string[];
 }
 
 export interface TaskRunState {

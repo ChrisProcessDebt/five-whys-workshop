@@ -26,7 +26,9 @@ The application combines two tightly integrated workspaces built on React + Type
 | `ProcessBuilderModal.tsx` | Create/edit Process Blueprints: Calendar Cadence (`On Demand`, `Daily`, `Weekdays (Mon–Fri)`, `Weekly`, `Monthly`, `Quarterly`), Workstream & Task reordering, SOP instructions, links, checklists, dependencies, and named Approvers. |
 | `ProcessPickers.tsx` | Reusable `ColorSwatchPicker`, multi-select `OwnerPicker` (members, collaborators, placeholders), multi-select `ToolPicker` (with inline URL editing), and clickable `ToolBadgeList`. |
 | `ProcessRunView.tsx` | Single-column live process execution view with Prev/Next calendar run navigation, `Show My Tasks Only`, `By Workstream` / `Batch by Tool` toggle, inline step editor, Improvement Flag bookmarks, standalone workstream completion toggle, and 5-Whys launch hook. |
-| `ProcessRunGraphSvg.tsx` | Interactive 3-level SVG graph (`Company Main Line → Process Run → Parallel Workstreams`) plotting completed tasks and rejoin curves on actual local `completedAt` dates. |
+| `ProcessRunGraphSvg.tsx` | Interactive 3-level SVG graph (`Company Main Line → Process Run → Parallel Workstreams`) plotting completed tasks and rejoin curves on actual local `completedAt` dates and filtering recurring tasks by `addedAt`. |
+| `OneTimePanel.tsx` | Top-of-process **One-time** panel displaying open one-time tasks (`oneTimeTasks`) and one-time workstreams (`oneTimeStreams`) with source 5-Whys links, inline add form, and collapsed Completed section. |
+| `CompanyHandoffStage.tsx` | **Send to Plan** hand-off step replacing Stage 4 for company-linked workshops (Path 1: one initiative `OneTimeStream` under a parent process or Standalone On-Demand process; Path 2: per-action choice of one-time task or recurring step with `addedAt`). |
 | `UpstreamApprovalModal.tsx` | Modal displaying the full upstream dependency chain (`Upstream Step 1 → Step 2 → Selected Item`) with permission-checked task toggles, named Approver & peer-review enforcement, and quick approval/unlock controls. |
 
 ### 5-Whys Workshop Components (`src/components/`)
@@ -57,6 +59,7 @@ The application combines two tightly integrated workspaces built on React + Type
 | `src/types/v5.ts` / `workshop.ts` | TypeScript interfaces for Workshop workspaces, participants, tracks, and `sms_queue`. |
 | `src/utils/dates.ts` | Local-calendar `todayISO()`, `toDateOnlyISO()`, `addDaysISO()`, `diffDays()`, `formatShortDate()`, ID & room code generators. |
 | `src/utils/schedule.ts` | Recurring date calculation (`on-demand`, `daily`, `weekdays`, `weekly`, `monthly`, `quarterly`). |
+| `src/utils/processMerge.ts` | Pure logic for `addedAt` run-task filtering (`isTaskVisibleInRun`, `computeRecurringAddedAt`), Firestore-safe one-time list toggles, and Path 1 / Path 2 hand-off conversions (covered by `src/utils/processMerge.test.ts` via Vitest). |
 | `src/utils/podcastTemplate.ts` | Pre-built Podcast Delivery Process blueprint seed. |
 | `src/utils/sampleData.ts` | 1-click 3-week Workshop demo seed (`Alice`, `Bob`, `Charlie`, `Dana`). |
 | `src/utils/exportReport.ts` | Executive summary export to Markdown and CSV. |

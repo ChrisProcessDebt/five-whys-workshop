@@ -13,6 +13,7 @@ import {
   toDateOnlyISO,
   todayISO,
 } from "../utils/dates";
+import { getVisibleTasksForRun } from "../utils/processMerge";
 
 interface ProcessRunGraphSvgProps {
   companyName: string;
@@ -488,7 +489,11 @@ export function ProcessRunGraphSvg({
               ? diffDays(run.launchDate, streamCompletedDate)
               : null;
 
-            const taskDisplayPoints = stream.tasks.map((task) => {
+            const runVisibleTasks = getVisibleTasksForRun(
+              stream,
+              run.launchDate
+            );
+            const taskDisplayPoints = runVisibleTasks.map((task) => {
               const tState = state.tasks[task.id];
               const done = Boolean(tState?.completed);
               const doneDate = done
@@ -725,9 +730,9 @@ export function ProcessRunGraphSvg({
                       ? "⏳ Approval"
                       : isPending
                         ? "Waiting"
-                        : stream.tasks.length === 0
+                        : runVisibleTasks.length === 0
                           ? "In Progress"
-                          : `${stream.tasks.filter((t) => state.tasks[t.id]?.completed).length}/${stream.tasks.length}`}
+                          : `${runVisibleTasks.filter((t) => state.tasks[t.id]?.completed).length}/${runVisibleTasks.length}`}
                 </text>
               </g>
             );

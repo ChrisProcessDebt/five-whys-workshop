@@ -14,13 +14,15 @@ import type {
   CadenceFrequency,
   CompanyDoc,
   MonthlyRule,
+  OneTimeStream,
+  OneTimeTask,
   ProcessDoc,
   ProcessSchedule,
   ProcessStatus,
   ProcessStreamTemplate,
   ProcessTaskTemplate,
 } from "../types/process";
-import { formatShortDate, generateId, todayISO } from "../utils/dates";
+import { addDaysISO, formatShortDate, generateId, todayISO } from "../utils/dates";
 import {
   DEFAULT_SCHEDULE,
   formatScheduleSummary,
@@ -115,9 +117,15 @@ export function ProcessBuilderModal({
     initialProcess?.status ?? "Active"
   );
   const [streams, setStreams] = useState<ProcessStreamTemplate[]>(
-    initialProcess?.streams.length
+    initialProcess
       ? initialProcess.streams
       : [createEmptyStream(defaultOwnerName)]
+  );
+  const [oneTimeTasks, setOneTimeTasks] = useState<OneTimeTask[]>(
+    initialProcess?.oneTimeTasks ?? []
+  );
+  const [oneTimeStreams, setOneTimeStreams] = useState<OneTimeStream[]>(
+    initialProcess?.oneTimeStreams ?? []
   );
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>(
     {}
@@ -247,7 +255,22 @@ export function ProcessBuilderModal({
             .filter((t) => t.title.trim().length > 0)
             .map((t) => ({ ...t, title: t.title.trim() })),
         })),
+        oneTimeTasks: oneTimeTasks
+          .filter((t) => t.title.trim().length > 0)
+          .map((t) => ({ ...t, title: t.title.trim() })),
+        oneTimeStreams: oneTimeStreams
+          .filter((s) => s.name.trim().length > 0)
+          .map((s) => ({
+            ...s,
+            name: s.name.trim(),
+            tasks: s.tasks
+              .filter((t) => t.title.trim().length > 0)
+              .map((t) => ({ ...t, title: t.title.trim() })),
+          })),
         linkedWorkshopId: initialProcess?.linkedWorkshopId ?? null,
+        ...(initialProcess?.linkedWorkshopIds?.length
+          ? { linkedWorkshopIds: initialProcess.linkedWorkshopIds }
+          : {}),
       };
       await onSave(doc);
       onClose();
@@ -869,6 +892,251 @@ export function ProcessBuilderModal({
                 );
               })}
             </div>
+          </div>
+
+          {/* One-Time Workstreams & Process-Level One-Time Tasks */}
+          <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/30 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wide text-indigo-900">
+                  One-time Initiatives &amp; Improvement List (
+                  {oneTimeStreams.length} streams · {oneTimeTasks.length} tasks)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  One-time items live at the top of the process and never repeat
+                  inside weekly runs.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOneTimeStreams((prev) => [
+                      ...prev,
+                      {
+                        id: generateId("ots"),
+                        name: "New One-time Workstream",
+                        color: "indigo",
+                        ownerName: ownerName || defaultOwnerName,
+                        startDate: todayISO(),
+                        targetDate: addDaysISO(todayISO(), 14),
+                        status: "In Progress",
+                        createdAt: new Date().toISOString(),
+                        tasks: [],
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-xs font-bold text-indigo-800 hover:bg-indigo-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add One-time Workstream
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOneTimeTasks((prev) => [
+                      ...prev,
+                      {
+                        id: generateId("ott"),
+                        title: "",
+                        ownerName: ownerName || defaultOwnerName,
+                        completed: false,
+                        createdAt: new Date().toISOString(),
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-indigo-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add One-time Task
+                </button>
+              </div>
+            </div>
+
+            {oneTimeStreams.map((ots) => (
+              <div
+                key={ots.id}
+                className="space-y-2 rounded-xl border border-indigo-200 bg-white p-3"
+              >
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                  <div className="sm:col-span-4">
+                    <label className="mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                      One-time Workstream Name
+                    </label>
+                    <input
+                      type="text"
+                      value={ots.name}
+                      onChange={(e) =>
+                        setOneTimeStreams((prev) =>
+                          prev.map((x) =>
+                            x.id === ots.id ? { ...x, name: e.target.value } : x
+                          )
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                      Owner(s)
+                    </label>
+                    <OwnerPicker
+                      company={company}
+                      currentUserName={defaultOwnerName}
+                      selectedNames={splitOwners(ots.ownerName, ots.ownerNames)}
+                      onChange={(names) =>
+                        setOneTimeStreams((prev) =>
+                          prev.map((x) =>
+                            x.id === ots.id
+                              ? {
+                                  ...x,
+                                  ownerName: names.join(", "),
+                                  ownerNames: names,
+                                }
+                              : x
+                          )
+                        )
+                      }
+                      onAddPerson={onAddPerson}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                      Start Date
+                    </label>
+                    <input
+                      type="date"
+                      value={ots.startDate}
+                      onChange={(e) =>
+                        setOneTimeStreams((prev) =>
+                          prev.map((x) =>
+                            x.id === ots.id
+                              ? { ...x, startDate: e.target.value }
+                              : x
+                          )
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-0.5 block text-[10px] font-semibold uppercase text-slate-400">
+                      Target Date
+                    </label>
+                    <input
+                      type="date"
+                      value={ots.targetDate}
+                      onChange={(e) =>
+                        setOneTimeStreams((prev) =>
+                          prev.map((x) =>
+                            x.id === ots.id
+                              ? { ...x, targetDate: e.target.value }
+                              : x
+                          )
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="flex items-end justify-end sm:col-span-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOneTimeStreams((prev) =>
+                          prev.filter((x) => x.id !== ots.id)
+                        )
+                      }
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                      title="Remove one-time workstream"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {oneTimeTasks.length > 0 && (
+              <div className="space-y-1.5">
+                {oneTimeTasks.map((ot) => (
+                  <div
+                    key={ot.id}
+                    className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-12"
+                  >
+                    <input
+                      type="text"
+                      value={ot.title}
+                      onChange={(e) =>
+                        setOneTimeTasks((prev) =>
+                          prev.map((x) =>
+                            x.id === ot.id ? { ...x, title: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="One-time improvement task..."
+                      className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs sm:col-span-5"
+                    />
+                    <div className="sm:col-span-3">
+                      <OwnerPicker
+                        company={company}
+                        currentUserName={defaultOwnerName}
+                        selectedNames={splitOwners(ot.ownerName, ot.ownerNames)}
+                        onChange={(names) =>
+                          setOneTimeTasks((prev) =>
+                            prev.map((x) =>
+                              x.id === ot.id
+                                ? {
+                                    ...x,
+                                    ownerName: names.join(", "),
+                                    ownerNames: names,
+                                  }
+                                : x
+                            )
+                          )
+                        }
+                        onAddPerson={onAddPerson}
+                      />
+                    </div>
+                    <select
+                      value={ot.streamTag ?? ""}
+                      onChange={(e) =>
+                        setOneTimeTasks((prev) =>
+                          prev.map((x) => {
+                            if (x.id !== ot.id) return x;
+                            const { streamTag: _old, ...rest } = x;
+                            return e.target.value
+                              ? { ...rest, streamTag: e.target.value }
+                              : rest;
+                          })
+                        )
+                      }
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 sm:col-span-3"
+                    >
+                      <option value="">No workstream tag</option>
+                      {streams.map((s) => (
+                        <option key={s.id} value={s.name}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center justify-end sm:col-span-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOneTimeTasks((prev) =>
+                            prev.filter((x) => x.id !== ot.id)
+                          )
+                        }
+                        className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        title="Remove one-time task"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
